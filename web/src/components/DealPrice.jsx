@@ -11,18 +11,23 @@ export function DealPriceButton({ deal, price, choices, onPick, onCustom, onRese
   useEffect(() => {
     if (!pos) return undefined;
     const close = () => setPos(null);
+    // Cuộn trang thì đóng menu (nút đã trôi đi chỗ khác); cuộn ngay trong danh sách giá thì giữ nguyên
+    const scrolled = (e) => { if (!menu.current?.contains(e.target)) close(); };
     const down = (e) => { if (!menu.current?.contains(e.target) && !btn.current?.contains(e.target)) close(); };
     const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
     document.addEventListener('mousedown', down); window.addEventListener('keydown', esc, true);
-    window.addEventListener('resize', close); window.addEventListener('scroll', close, true);
-    return () => { document.removeEventListener('mousedown', down); window.removeEventListener('keydown', esc, true); window.removeEventListener('resize', close); window.removeEventListener('scroll', close, true); };
+    window.addEventListener('resize', close); window.addEventListener('scroll', scrolled, true);
+    return () => { document.removeEventListener('mousedown', down); window.removeEventListener('keydown', esc, true); window.removeEventListener('resize', close); window.removeEventListener('scroll', scrolled, true); };
   }, [pos]);
   // Menu nổi gắn vào body theo vị trí nút (dòng hàng có nền mờ và danh sách có thanh cuộn riêng nên không đặt menu bên trong); thiếu chỗ bên dưới thì mở lên trên
   const toggle = () => {
     if (pos) { setPos(null); return; }
     const r = btn.current.getBoundingClientRect();
     const right = Math.max(8, window.innerWidth - r.right);
-    setPos(window.innerHeight - r.bottom < 320 && r.top > window.innerHeight - r.bottom ? { right, bottom: window.innerHeight - r.top + 4 } : { right, top: r.bottom + 4 });
+    const below = window.innerHeight - r.bottom - 12; const above = r.top - 12;
+    // Mở lên trên phải đặt top: 'auto', nếu không kiểu chung .dd-menu (top: 100%) đẩy menu ra ngoài màn hình → bấm nút như không ăn
+    setPos(below < 320 && above > below ? { right, top: 'auto', bottom: window.innerHeight - r.top + 4, maxHeight: Math.min(above, window.innerHeight * 0.6) }
+      : { right, top: r.bottom + 4, maxHeight: Math.min(below, window.innerHeight * 0.6) });
   };
   const pick = (fn) => () => { setPos(null); fn(); };
   return (

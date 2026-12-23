@@ -57,9 +57,9 @@ export async function supplierBuysPdf({ supName, year, month, today, debt, rows,
   if (month) {
     const m = dr[month - 1];
     kpis.length = 0;
-    kpis.push([kpi('Hàng nhập − Trả hàng', m.buy - m.ret), kpi('+ Chi phí khác', m.cost), kpi('− Đã trả', m.paid), { ...kpi('= Nợ cuối tháng', m.end), fillColor: '#f6d7b8' }]);
+    kpis.push([kpi('Hàng nhập', m.buy), kpi('− Trả hàng', m.ret), kpi('+ Chi phí khác', m.cost), kpi('− Đã trả', m.paid), { ...kpi('= Nợ cuối tháng', m.end), fillColor: '#f6d7b8' }]);
   }
-  content.push({ table: { widths: ['*', '*', '*', '*'], body: kpis }, layout: { hLineWidth: () => 3, vLineWidth: () => 3, hLineColor: () => '#ffffff', vLineColor: () => '#ffffff', paddingLeft: () => 8, paddingRight: () => 8, paddingTop: () => 6, paddingBottom: () => 6 } });
+  content.push({ table: { widths: kpis[0].map(() => '*'), body: kpis }, layout: { hLineWidth: () => 3, vLineWidth: () => 3, hLineColor: () => '#ffffff', vLineColor: () => '#ffffff', paddingLeft: () => 8, paddingRight: () => 8, paddingTop: () => 6, paddingBottom: () => 6 } });
 
   if (month) {
     // Bảng nhập hàng trong tháng: ngày, khách chỉ ghi ở dòng đầu mỗi lần nhập (như bảng tính)

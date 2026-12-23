@@ -15,6 +15,10 @@ import './supplier-buys-charts.css';
 const LS_KEY = 'gomsu.supplier_buys_supplier';
 const lsGet = () => { try { return localStorage.getItem(LS_KEY) || ''; } catch (e) { return ''; } };
 const lsSet = (v) => { try { localStorage.setItem(LS_KEY, v); } catch (e) { /* bỏ qua */ } };
+// Ẩn cột Tình trạng TT, Tiền về đâu trong tệp xuất ra (mặc định ẩn, nhớ lựa chọn trên máy)
+const HIDE_KEY = 'gomsu.supplier_buys_hide_status';
+const hideGet = () => { try { return localStorage.getItem(HIDE_KEY) !== '0'; } catch (e) { return true; } };
+const hideSet = (v) => { try { localStorage.setItem(HIDE_KEY, v ? '1' : '0'); } catch (e) { /* bỏ qua */ } };
 const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1);
 const monthOf = (l) => Number(l.day.slice(5, 7));
 const sum = (list, k = 'amount') => list.reduce((t, x) => t + (x[k] || 0), 0);
@@ -295,10 +299,11 @@ export function SupplierBuysPage() {
   const stOf = (r) => grp(r).pay_status || autoSt[r.receipt_id] || 'chua';
   const payTitle = month ? `THANH TOÁN T${pad(month)}.${year}` : `THANH TOÁN NĂM ${year}`;
 
+  const [hideStatus, setHideStatus] = useState(hideGet);
   const lineCols = [{ key: 'day', label: 'Ngày', type: 'date' }, { key: 'customer_name', label: 'Khách hàng' }, { key: 'product_name', label: 'Tên hàng', width: 50 },
     { key: 'unit', label: 'ĐVT' }, { key: 'qty', label: 'Số lượng' }, { key: 'price', label: 'Đơn giá' }, { key: 'amount', label: 'Thành tiền', width: 14 },
     { key: 'g_total', label: 'Tổng tiền', width: 14 }, { key: 'g_st', label: 'Tình trạng TT', width: 13 }, { key: 'g_funds', label: 'Tiền về đâu', width: 18 },
-    { key: 'receipt_code', label: 'Phiếu nhập' }];
+    { key: 'receipt_code', label: 'Phiếu nhập' }].filter((c) => !hideStatus || !['g_st', 'g_funds'].includes(c.key));
   const withTotal = (ls) => [...ls, { product_name: 'TỔNG CỘNG', amount: sum(ls) }];
   const doExport = () => exportXlsx(`nhap-hang-${supName}-${year}.xlsx`, [
     { name: `Tổng hợp ${year}`, rows: [...byMonth.map((m) => ({ m: `Tháng ${m.month}`, receipts: m.receipts, lines: m.lines.length, amount: m.amount })),
@@ -322,7 +327,7 @@ export function SupplierBuysPage() {
       let lastRet = null;
       const returns = (xq.data?.returns || []).filter(inP).map((x) => { const k = x.return_id || x.id; const first = k !== lastRet; lastRet = k; return { ...x, first }; });
       const { supplierBuysPdf } = await import('../lib/docs/supplier-buys-pdf.js');
-      const blob = await supplierBuysPdf({ supName, year, month, today, debt, rows, grpTotal, byMonth, payRows, returns, costs: (xq.data?.costs || []).filter(inP),
+      const blob = await supplierBuysPdf({ supName, year, month, today, debt, rows, grpTotal, byMonth, payRows, returns, hideStatus, costs: (xq.data?.costs || []).filter(inP),
         stText: (r) => PAY_ST[stOf(r)], fundsText: (r) => fundsOf(grp(r)).join(', ') });
       const name = `cong-no-${supName}-${month ? `T${pad(month)}-` : ''}${year}.pdf`;
       if (await saveFile(name, blob)) toast(`Đã tải ${name}`);
@@ -340,6 +345,7 @@ export function SupplierBuysPage() {
           <Select value={year} onChange={(v) => setYear(Number(v))} options={years} />
           {d && <Btn icon="dl" busy={pdfBusy} disabled={!pd || !xq.data || bdLoading} onClick={doPdf}>Xuất PDF</Btn>}
           {d && <Btn icon="dl" onClick={doExport}>Xuất Excel</Btn>}
+          {d && <Check checked={hideStatus} onChange={(v) => { setHideStatus(v); hideSet(v); }}>Ẩn tình trạng TT, tiền về đâu khi xuất</Check>}
         </div>
       </div>
       <ErrorBox error={error} />

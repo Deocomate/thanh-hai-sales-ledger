@@ -33,8 +33,9 @@ const kpi = (label, value, sub, hero) => ({
 });
 const chargeNote = (r) => [`Hàng nhập ${money(r.buy)}`, r.ret ? `trả hàng −${money(r.ret)}` : null, r.cost ? `chi phí khác +${money(r.cost)}` : null].filter(Boolean).join(' · ');
 
+// hideStatus: bỏ cột Tình trạng TT, Tiền về đâu ở bảng nhập hàng (chỉ để người dùng sổ theo dõi).
 // month = 0: cả năm. rows: dòng nhập hàng tháng đang xem (đã có first). Trả về Blob PDF.
-export async function supplierBuysPdf({ supName, year, month, today, debt, rows, grpTotal, stText, fundsText, byMonth, payRows, returns, costs }) {
+export async function supplierBuysPdf({ supName, year, month, today, debt, rows, grpTotal, stText, fundsText, byMonth, payRows, returns, costs, hideStatus = false }) {
   const content = [];
   const tag = month ? `tháng ${month}/${year}` : `năm ${year}`;
   content.push({ text: `${supName.toUpperCase()} — CÔNG NỢ ${tag.toUpperCase()}`, fontSize: 15, bold: true, color: TEAL });
@@ -65,17 +66,18 @@ export async function supplierBuysPdf({ supName, year, month, today, debt, rows,
     // Bảng nhập hàng trong tháng: ngày, khách chỉ ghi ở dòng đầu mỗi lần nhập (như bảng tính)
     const lineTotal = sum(rows);
     content.push(bar(`NHẬP HÀNG T${pad(month)}.${year}`, money(lineTotal)));
+    const cut = (cells) => (hideStatus ? cells.slice(0, -2) : cells);   // 2 cột cuối: Tình trạng TT, Tiền về đâu
     const body = rows.map((l, i) => {
       const prev = rows[i - 1];
       const showCust = l.first || (prev && prev.customer_name !== l.customer_name);
-      return [l.first ? dmy(l.day) : '', showCust ? { text: l.customer_name || '—', bold: !!l.customer_name } : '', l.product_name, l.unit || '',
+      return cut([l.first ? dmy(l.day) : '', showCust ? { text: l.customer_name || '—', bold: !!l.customer_name } : '', l.product_name, l.unit || '',
         num(qty(l.qty)), num(money(l.price)), num(money(l.amount)),
-        l.first ? num(money(grpTotal[l.receipt_id]), { bold: true }) : '', l.first ? stText(l) : '', l.first ? fundsText(l) : ''];
+        l.first ? num(money(grpTotal[l.receipt_id]), { bold: true }) : '', l.first ? stText(l) : '', l.first ? fundsText(l) : '']);
     });
     content.push(body.length
-      ? grid([50, 95, '*', 34, 48, 52, 64, 66, 60, 90],
-        [th('Ngày'), th('Khách hàng'), th('Tên hàng'), th('ĐVT'), th('Số lượng', 'right'), th('Đơn giá', 'right'), th('Thành tiền', 'right'), th('Tổng tiền', 'right'), th('Tình trạng TT'), th('Tiền về đâu')],
-        body, [{ text: `Tổng tháng ${month}`, colSpan: 6 }, '', '', '', '', '', num(money(lineTotal)), num(money(lineTotal)), '', ''])
+      ? grid(cut([50, 95, '*', 34, 48, 52, 64, 66, 60, 90]),
+        cut([th('Ngày'), th('Khách hàng'), th('Tên hàng'), th('ĐVT'), th('Số lượng', 'right'), th('Đơn giá', 'right'), th('Thành tiền', 'right'), th('Tổng tiền', 'right'), th('Tình trạng TT'), th('Tiền về đâu')]),
+        body, cut([{ text: `Tổng tháng ${month}`, colSpan: 6 }, '', '', '', '', '', num(money(lineTotal)), num(money(lineTotal)), '', '']))
       : { text: `Không nhập hàng trong tháng ${month}/${year}`, italics: true, color: '#777777', margin: [0, 6, 0, 0] });
   } else {
     // Bảng công nợ 12 tháng

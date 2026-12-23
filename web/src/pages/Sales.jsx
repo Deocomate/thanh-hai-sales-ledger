@@ -801,7 +801,7 @@ export function ReturnDialog({ order, deliveryId, invoiceCode, customer, onClose
         : 'Một phiếu trả xử lý cùng lúc: nhận hàng về kho (theo đúng giá vốn lúc giao), giảm doanh thu và giá vốn, giảm công nợ của khách, và hoàn tiền nếu khách đã trả.'}</Note>
       <ErrorBox error={dl.error || (total && oq.error)} />
       {!dl.data ? !dl.error && <Loading /> : total ? <>
-        {groups.length > 6 && <Search value={search} onChange={setSearch} placeholder="Tìm mã hàng, tên hàng…" />}
+        {groups.filter((g) => g.can > 0).length > 6 && <div className="row gap"><Search value={search} onChange={setSearch} placeholder="Tìm mã hàng, tên hàng…" /></div>}
         <Table dense rows={shown} empty="Không còn hàng nào có thể trả" columns={[
           { key: 'p', label: 'Hàng khách đã lấy', render: (g) => <><div className="cell-main">{g.sku} · {g.product_name}</div>
             {g.left > 0 ? <div className="cell-sub bad">Vượt {fq(g.left)} so với số còn trả được</div>

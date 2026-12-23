@@ -322,19 +322,29 @@ export function SupplierBuysPage() {
     ...byMonth.filter((m) => m.lines.length).map((m) => ({ name: `T${pad(m.month)}.${year}`, rows: [...m.lines.map(exRow), { product_name: 'TỔNG CỘNG', amount: sum(m.lines), g_total: sum(m.lines) }], columns: lineCols })),
   ]);
   // Xuất PDF đúng tháng / cả năm đang xem (giống trang: tóm tắt công nợ, bảng nhập hàng hoặc công nợ 12 tháng, trả hàng, chi phí khác, thanh toán)
-  const [pdfBusy, setPdfBusy] = useState(false);
-  const doPdf = async () => {
-    setPdfBusy(true);
+  const [pdfBusy, setPdfBusy] = useState('');
+  // Dữ liệu PDF của một tháng (0 = cả năm)
+  const pdfArgs = (m) => {
+    const inP = (x) => !m || Number(x.day.slice(5, 7)) === m;
+    const firsts = (list, keyOf) => list.map((x, i) => ({ ...x, first: i === 0 || keyOf(list[i - 1]) !== keyOf(x) }));
+    const ls = m ? byMonth[m - 1].lines : lines;
+    const totals = {};
+    for (const l of ls) totals[l.receipt_id] = (totals[l.receipt_id] || 0) + l.amount;
+    return { supName, year, month: m, today, debt, byMonth, hideStatus, rows: firsts(ls, (l) => l.receipt_id), grpTotal: totals, payRows: allPays.filter(inP),
+      returns: firsts((xq.data?.returns || []).filter(inP), (x) => x.return_id || x.id), costs: (xq.data?.costs || []).filter(inP),
+      stText: (r) => PAY_ST[stOf(r)], fundsText: (r) => fundsOf(grp(r)).join(', ') };
+  };
+  // all: một tệp gồm mọi tháng có phát sinh trong năm, mỗi tháng sang trang mới; không thì đúng tháng / cả năm đang xem
+  const doPdf = async (all) => {
+    const list = all ? MONTHS.map(pdfArgs).filter((o) => o.rows.length || o.returns.length || o.costs.length || o.payRows.length) : [];
+    if (all && !list.length) { toast(`Năm ${year} chưa có phát sinh để xuất`, 'err'); return; }
+    setPdfBusy(all ? 'all' : 'one');
     try {
-      const inP = (x) => inPeriod(x.day);
-      let lastRet = null;
-      const returns = (xq.data?.returns || []).filter(inP).map((x) => { const k = x.return_id || x.id; const first = k !== lastRet; lastRet = k; return { ...x, first }; });
-      const { supplierBuysPdf } = await import('../lib/docs/supplier-buys-pdf.js');
-      const blob = await supplierBuysPdf({ supName, year, month, today, debt, rows, grpTotal, byMonth, payRows, returns, hideStatus, costs: (xq.data?.costs || []).filter(inP),
-        stText: (r) => PAY_ST[stOf(r)], fundsText: (r) => fundsOf(grp(r)).join(', ') });
-      const name = `cong-no-${supName}-${month ? `T${pad(month)}-` : ''}${year}.pdf`;
+      const { supplierBuysPdf, supplierBuysAllPdf } = await import('../lib/docs/supplier-buys-pdf.js');
+      const blob = await (all ? supplierBuysAllPdf(list) : supplierBuysPdf(pdfArgs(month)));
+      const name = `cong-no-${supName}-${all ? 'tat-ca-cac-thang-' : month ? `T${pad(month)}-` : ''}${year}.pdf`;
       if (await saveFile(name, blob)) toast(`Đã tải ${name}`);
-    } catch (e) { toast('Không tạo được PDF: ' + e.message, 'err'); } finally { setPdfBusy(false); }
+    } catch (e) { toast('Không tạo được PDF: ' + e.message, 'err'); } finally { setPdfBusy(''); }
   };
 
 
@@ -346,7 +356,8 @@ export function SupplierBuysPage() {
         <div className="row gap-s wrap">
           {supOpts.length > 1 && <Select value={d?.supplier_id || ''} onChange={pick} options={supOpts} style={{ minWidth: 240 }} />}
           <Select value={year} onChange={(v) => setYear(Number(v))} options={years} />
-          {d && <Btn icon="dl" busy={pdfBusy} disabled={!pd || !xq.data || bdLoading} onClick={doPdf}>Xuất PDF</Btn>}
+          {d && <Btn icon="dl" busy={pdfBusy === 'one'} disabled={!!pdfBusy || !pd || !xq.data || bdLoading} onClick={() => doPdf(false)}>Xuất PDF</Btn>}
+          {d && <Btn icon="dl" busy={pdfBusy === 'all'} disabled={!!pdfBusy || !pd || !xq.data || bdLoading} onClick={() => doPdf(true)} title="Một tệp PDF gồm mọi tháng trong năm đang chọn, mỗi tháng sang trang mới">PDF tất cả các tháng</Btn>}
           {d && <Btn icon="dl" onClick={doExport}>Xuất Excel</Btn>}
           {d && <Check checked={hideStatus} onChange={(v) => { setHideStatus(v); hideSet(v); }}>Ẩn tình trạng TT, tiền về đâu khi xuất</Check>}
         </div>

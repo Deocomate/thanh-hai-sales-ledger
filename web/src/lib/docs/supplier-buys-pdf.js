@@ -34,8 +34,8 @@ const kpi = (label, value, sub, hero) => ({
 const chargeNote = (r) => [`Hàng nhập ${money(r.buy)}`, r.ret ? `trả hàng −${money(r.ret)}` : null, r.cost ? `chi phí khác +${money(r.cost)}` : null].filter(Boolean).join(' · ');
 
 // hideStatus: bỏ cột Tình trạng TT, Tiền về đâu ở bảng nhập hàng (chỉ để người dùng sổ theo dõi).
-// month = 0: cả năm. rows: dòng nhập hàng tháng đang xem (đã có first). Trả về Blob PDF.
-export async function supplierBuysPdf({ supName, year, month, today, debt, rows, grpTotal, stText, fundsText, byMonth, payRows, returns, costs, hideStatus = false }) {
+// month = 0: cả năm. rows: dòng nhập hàng tháng đang xem (đã có first).
+function buildContent({ supName, year, month, today, debt, rows, grpTotal, stText, fundsText, byMonth, payRows, returns, costs, hideStatus = false }) {
   const content = [];
   const tag = month ? `tháng ${month}/${year}` : `năm ${year}`;
   content.push({ text: `${supName.toUpperCase()} — CÔNG NỢ ${tag.toUpperCase()}`, fontSize: 15, bold: true, color: TEAL });
@@ -124,10 +124,24 @@ export async function supplierBuysPdf({ supName, year, month, today, debt, rows,
     : { text: 'Chưa có khoản trả tiền xưởng', italics: true, color: '#777777', margin: [0, 6, 0, 0] });
   content.push({ text: 'Tiền vào TK Công ty tính thực trả sau trừ 8%; tiền vào TK Công ty và tiền mặt Mẹ mặc định là đã trả xưởng.', fontSize: 8, color: '#777777', margin: [0, 4, 0, 0] });
 
-  return pdfFromDef({
-    pageSize: 'A4', pageOrientation: 'landscape', pageMargins: [28, 28, 28, 36], content,
-    info: { title: `${supName} – công nợ ${tag}`, creator: 'Sổ bán hàng gốm sứ' },
-    defaultStyle: { font: 'Arimo', fontSize: 9, lineHeight: 1.1 },
-    footer: (page, n) => ({ columns: [{ text: `${supName} · công nợ ${tag}`, fontSize: 8, color: '#777777' }, { text: `Trang ${page}/${n}`, alignment: 'right', fontSize: 8, color: '#777777' }], margin: [28, 10, 28, 0] }),
+  return content;
+}
+
+const makePdf = (content, supName, tag) => pdfFromDef({
+  pageSize: 'A4', pageOrientation: 'landscape', pageMargins: [28, 28, 28, 36], content,
+  info: { title: `${supName} – công nợ ${tag}`, creator: 'Sổ bán hàng gốm sứ' },
+  defaultStyle: { font: 'Arimo', fontSize: 9, lineHeight: 1.1 },
+  footer: (page, n) => ({ columns: [{ text: `${supName} · công nợ ${tag}`, fontSize: 8, color: '#777777' }, { text: `Trang ${page}/${n}`, alignment: 'right', fontSize: 8, color: '#777777' }], margin: [28, 10, 28, 0] }),
+});
+
+// Một tháng (hoặc cả năm khi month = 0). Trả về Blob PDF.
+export const supplierBuysPdf = (o) => makePdf(buildContent(o), o.supName, o.month ? `tháng ${o.month}/${o.year}` : `năm ${o.year}`);
+
+// Nhiều tháng trong một tệp: list là tham số từng tháng như supplierBuysPdf, mỗi tháng bắt đầu ở trang mới.
+export function supplierBuysAllPdf(list) {
+  const content = list.flatMap((o, i) => {
+    const [title, ...rest] = buildContent(o);
+    return [i ? { ...title, pageBreak: 'before' } : title, ...rest];
   });
+  return makePdf(content, list[0].supName, `các tháng năm ${list[0].year}`);
 }

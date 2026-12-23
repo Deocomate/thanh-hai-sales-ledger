@@ -282,11 +282,17 @@ export async function loadDocData(q, rpc, src) {
 // Số liệu gốc của biên bản đối chiếu theo tiến độ giao hàng (chỉ lập cho đúng một đơn đặt hàng): các chuyến giao (hóa đơn HD),
 // tiền của đơn (cọc / khách chuyển thêm), các khoản cấn trừ cọc và quyết toán. term / ratio: phương thức đã chọn ở đơn, dùng khi hộp in
 // để "Theo đơn hàng". Gộp nhiều đơn thì không có (biên bản theo bảng tổng hợp).
+// Đơn mà bảng đối chiếu công nợ đang tính, để tìm phiếu thu chưa phân bổ của khách và phân bổ vào đúng đơn.
+// Gộp hóa đơn: đơn đặt hàng của các hóa đơn đó (payBase); hóa đơn thuộc nhiều đơn hoặc chỉ một phần đơn thì id trống (chỉ cảnh báo, không có nút phân bổ).
+export function reconcileOrder(data) {
+  if (data?.kind !== 'invoices') return data?.payBase && data.o ? data.o : null;
+  return { id: data.payBase?.order_id || null, code: data.payBase?.order_code || '', customer_id: data.cust.id, customer_name: data.cust.name };
+}
 async function payBaseOf(q, orders, pays, only = null) {
   if (orders.length !== 1) return null;
   const o = orders[0];
   const [invs, adjs] = await Promise.all([q('order_invoices', [['order_id', 'eq', o.id]], 'delivery_date', 2000), q('order_adjustments', [['order_id', 'eq', o.id]], 'adj_date', 2000)]);
-  return { term: o.pay_term || 'mac_dinh', ratio: Number(o.pay_ratio) || 70, total: Number(o.order_total) || 0, order_code: o.code,
+  return { term: o.pay_term || 'mac_dinh', ratio: Number(o.pay_ratio) || 70, total: Number(o.order_total) || 0, order_id: o.id, order_code: o.code,
     invoices: invs.filter((x) => !only || only.includes(x.id)), pays: (pays || []).filter((p) => p.doc_id === o.id), adjustments: adjs };
 }
 

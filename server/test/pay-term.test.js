@@ -4,7 +4,7 @@
 import { freshDb, makeApi, suite, finish, rid, daysAgo as D } from './harness.js';
 import { progressStatement, invoiceMoney, tripDue } from '../../web/src/lib/pay-term.js';
 import { tokenValues } from '../../web/src/lib/docs/tokens.js';
-import { docSettings, defaults, fmtNum } from '../../web/src/lib/docs/model.js';
+import { docSettings, defaults, fmtNum, loadDocData, reconcileOrder } from '../../web/src/lib/docs/model.js';
 
 freshDb();
 const api = makeApi();
@@ -206,5 +206,13 @@ const viaForm = await pay(pk.id, 'thanh_toan', undefined, undefined, { payment_i
 st = await ledger(pk.id, D(0));
 C('Chọn phiếu đã có: lấy đủ số tiền, ngày nhận theo phiếu, cấn cọc cùng ngày; không tạo phiếu mới',
   [viaForm.code, viaForm.date, st.paid / M, st.offset / M, st.remaining], [loose2.code, D(5), 601, 101, 0]);
+
+G('Đối chiếu gộp nhiều hóa đơn: nhận đúng đơn để cảnh báo và phân bổ phiếu thu chưa gắn đơn');
+const keys = (await api.q('order_invoices', TH, [['order_id', 'eq', pk.id]])).map((x) => `d:${x.id}`);
+const loadInv = (ks) => loadDocData((t, f, ...r) => api.q(t, TH, f, ...r), (fn, a) => api.call(fn, { book_id: TH, ...a }), { kind: 'invoices', id: K, keys: ks });
+const all = reconcileOrder(await loadInv(keys));
+C('Đủ hóa đơn của một đơn: ra đúng đơn đặt hàng và khách', [all.id, all.code, all.customer_id], [pk.id, (await order(pk.id)).code, K]);
+const part = reconcileOrder(await loadInv(keys.slice(0, 1)));
+C('Chỉ một phần hóa đơn: vẫn biết khách để cảnh báo, không chọn đơn để phân bổ', [part.id, part.customer_id], [null, K]);
 
 finish('Phương thức thanh toán của đơn hàng');

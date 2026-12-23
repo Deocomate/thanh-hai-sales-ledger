@@ -5,7 +5,7 @@ import { packView } from '../lib/book-profile.js';
 import { dmy, money } from '../lib/format.js';
 import { saveFile } from '../lib/excel.js';
 import { Btn, Loading, ErrorBox, Note, Modal, Field, Input, TextArea, Select, DateInput, NumInput, Check, Section, Tabs, ConfirmBtn } from '../components/ui.jsx';
-import { DOC_TYPES, DEFAULT_TEXTS, docSettings, loadDocData, defaults, currentInfo, editableFields, infoRef, profileFor, profileFromBook, COMPANY_ONLY, companyProfile, PER_DELIVERY, RECONCILE, isCompany, OFFSET_KEY, pendingOffset, offsetDate, progressRound, HEADER_FIELDS, BANK_KEYS, splitBank, joinBank, headerKey, BASE_SIZES, DEFAULT_BASE } from '../lib/docs/model.js';
+import { DOC_TYPES, DEFAULT_TEXTS, docSettings, loadDocData, defaults, currentInfo, editableFields, infoRef, profileFor, profileFromBook, COMPANY_ONLY, companyProfile, PER_DELIVERY, RECONCILE, reconcileOrder, isCompany, OFFSET_KEY, pendingOffset, offsetDate, progressRound, HEADER_FIELDS, BANK_KEYS, splitBank, joinBank, headerKey, BASE_SIZES, DEFAULT_BASE } from '../lib/docs/model.js';
 import { VatReminder, VatReminderPopup } from '../components/VatReminder.jsx';
 import { buildPrintDoc, bankInTemplate, templatesFor, PAPERS, applyExportOpts, EXPORT_SCALES, pageSize } from '../lib/docs/templates.js';
 import { openTemplateEditor } from '../lib/docs/editor-link.js';
@@ -469,13 +469,14 @@ function ReceiptAllocAlert({ order, cutoff, canPay, onDone }) {
   };
   return (
     <Note tone="warn">
-      <b>Bảng đối chiếu chưa tính {list.length} phiếu thu của khách.</b> Phiếu lập ở Thu chi chỉ trừ vào tổng nợ của {order.customer_name}, chưa gắn vào đơn {order.code}.
+      <b>Bảng đối chiếu chưa tính {list.length} phiếu thu của khách.</b> Phiếu lập ở Thu chi chỉ trừ vào tổng nợ của {order.customer_name}, chưa gắn vào {order.id ? `đơn ${order.code}` : 'đơn nào'}.
       {list.map((p) => (
         <div key={p.id} className="row gap-s" style={{ marginTop: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           <span><b>{p.code}</b> · {dmy(p.pay_date)} · {money(p.unallocated)} đ chưa phân bổ{p.note ? ` · ${p.note}` : ''}</span>
-          {canPay && <Btn small kind="primary" busy={busy} onClick={() => give(p)}>Phân bổ vào đơn {order.code}</Btn>}
+          {canPay && order.id && <Btn small kind="primary" busy={busy} onClick={() => give(p)}>Phân bổ vào đơn {order.code}</Btn>}
         </div>
       ))}
+      {!order.id && <div className="small" style={{ marginTop: 6 }}>Bảng này không gồm trọn một đơn đặt hàng: mở bảng đối chiếu của từng đơn để phân bổ phiếu vào đúng đơn.</div>}
       {!canPay && <div className="small" style={{ marginTop: 6 }}>Nhờ người có quyền thu chi phân bổ phiếu vào đơn.</div>}
     </Note>
   );
@@ -491,7 +492,7 @@ function ProgressDebtBridge({ data, info }) {
   const M = (v) => <b>{money(Math.round(v))} đ</b>;
   return (
     <Note>
-      <b>Vì sao khác số "còn nợ" ở báo cáo công nợ?</b> Đơn {data.o.code} thanh toán theo tiến độ {r.ratio}%.
+      <b>Vì sao khác số "còn nợ" ở báo cáo công nợ?</b> Đơn {data.payBase.order_code} thanh toán theo tiến độ {r.ratio}%.
       <div className="small" style={{ marginTop: 4 }}>• Báo cáo công nợ / tuổi nợ: còn nợ {M(debt)} = hàng đã giao {M(st.delivered)} − đã thanh toán {M(st.paid)} − tiền cọc {M(st.deposit)} (tính đủ hàng đã giao, trừ hết tiền cọc).</div>
       <div className="small">• Bảng đối chiếu này: còn phải thanh toán {M(st.remaining)} = đến hạn {M(st.due)} − đã thanh toán {M(st.paid)}{st.offset ? <> − cọc đã cấn trừ {M(st.offset)}</> : null}.
         Phần hàng đã giao chưa đến hạn {M(st.notDue)} chưa tính; tiền cọc chưa cấn trừ {M(st.depositLeft)} chưa trừ.</div>
@@ -612,6 +613,7 @@ export function DocDialog({ kind, id, keys, type: type0, pay, page, onClose }) {
   const localOnly = (k) => data?.kind === 'invoices' && k.startsWith('date_');
   // Tiền cọc cấn trừ không lưu vào thông tin chứng từ: chỉ bấm "Lưu thông tin" mới ghi thành khoản cấn trừ của đơn
   const offsetNow = type === 'doi_chieu_tt' && data?.payBase && fields.some((f) => f.key === OFFSET_KEY) ? pendingOffset(edit) : 0;
+  const recOrder = reconcileOrder(data);   // đơn nhận phiếu thu chưa phân bổ (cảnh báo và nút trên bảng đối chiếu công nợ)
   const stored = (k) => !localOnly(k) && k !== OFFSET_KEY;
   const dirty = offsetNow > 0 || Object.keys(edit).some(stored);
   const canSave = data?.kind === 'payment' ? can('thu_chi') : can('ban_hang');
@@ -629,7 +631,7 @@ export function DocDialog({ kind, id, keys, type: type0, pay, page, onClose }) {
         setEdit((s) => Object.fromEntries(Object.entries(s).filter(([k]) => !stored(k)))); setReload((x) => x + 1);
       }
       if (record && offsetNow > 0) {
-        await rpc('add_order_adjustment', { order_id: data.o.id, kind: 'can_tru_coc', date: offsetDate(info), amount: offsetNow, note: 'Cấn trừ trên bảng đối chiếu công nợ' });
+        await rpc('add_order_adjustment', { order_id: data.payBase.order_id, kind: 'can_tru_coc', date: offsetDate(info), amount: offsetNow, note: 'Cấn trừ trên bảng đối chiếu công nợ' });
         setEdit((s) => Object.fromEntries(Object.entries(s).filter(([k]) => keep(k)))); setReload((x) => x + 1);
       }
       return true;
@@ -684,7 +686,7 @@ export function DocDialog({ kind, id, keys, type: type0, pay, page, onClose }) {
       <div className="doc-alerts">
         <ErrorBox error={err || doc?.error} />
         {company && <VatReminder orderId={data.o.id} onShowRequest={type === 'yeu_cau_vat' ? null : () => setType('yeu_cau_vat')} />}
-        {ready && type === 'doi_chieu_tt' && data.payBase && data.o && <ReceiptAllocAlert order={data.o} cutoff={String(info.date_doi_chieu_tt || '').slice(0, 10)}
+        {ready && type === 'doi_chieu_tt' && recOrder && <ReceiptAllocAlert order={recOrder} cutoff={String(info.date_doi_chieu_tt || '').slice(0, 10)}
           canPay={can('thu_chi')} onDone={() => setReload((x) => x + 1)} />}
         {ready && type === 'doi_chieu_tt' && data.payBase && (info.pay_term || data.payBase.term) === 'don_lon' && <ProgressDebtBridge data={data} info={info} />}
       </div>
@@ -739,7 +741,7 @@ export function DocDialog({ kind, id, keys, type: type0, pay, page, onClose }) {
               {type === 'yeu_cau_vat' && <div className="muted small">Thông tin bên mua lấy từ thẻ "Thông tin xuất hóa đơn" của khách. Đơn giá là giá trước thuế; cước vận chuyển và chiết khấu của đơn được thêm thành dòng riêng (chọn "Không xuất cước vận chuyển" để bỏ dòng cước). Đầu phiếu luôn là Công ty vì chỉ công ty mới xuất được hóa đơn.</div>}
               {type === 'hoa_don' && <div className="muted small">Nợ cũ tự tính = công nợ hiện tại của khách trừ phần của đơn này. Tổng số hộp không tự cộng: điền số hộp thực tế (để trống thì in chỗ chấm để viết tay). Ô Quy cách từng dòng để trống thì in quy cách tự tính (chữ mờ); gõ vào để in đúng cách đóng thực tế.</div>}
             </SideGroup>}
-            {ready && type === 'doi_chieu_tt' && data.payBase && data.o && <ReceiptAlloc order={data.o} cutoff={String(info.date_doi_chieu_tt || '').slice(0, 10)}
+            {ready && type === 'doi_chieu_tt' && recOrder?.id && <ReceiptAlloc order={recOrder} cutoff={String(info.date_doi_chieu_tt || '').slice(0, 10)}
               canPay={can('thu_chi')} onDone={() => setReload((x) => x + 1)} />}
             {ready && <SideGroup title="Mẫu in & khổ giấy" badge={opts.orient || opts.scale !== 1 ? 'đã chỉnh' : null}>
               {(tpls.length > 1 || can('owner')) && (

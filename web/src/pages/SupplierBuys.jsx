@@ -4,7 +4,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp, useRpcData, useAction } from '../lib/store.jsx';
-import { money, short, qty as fq, dmy, todayVN } from '../lib/format.js';
+import { money, short, qty as fq, dmy, todayVN, plainName } from '../lib/format.js';
 import { exportXlsx, saveFile } from '../lib/excel.js';
 import { Btn, Select, Loading, ErrorBox, Table, Section, Modal, Field, Input, Check, Icon } from '../components/ui.jsx';
 import { SupplierExtras } from './SupplierExtras.jsx';
@@ -233,15 +233,18 @@ export function SupplierBuysPage() {
   const [sid, setSid] = useState(lsGet);
   const { data: d, error } = useRpcData('rpt_supplier_buys', { year, supplier_id: sid || null });
   const { data: pd } = useRpcData('rpt_supplier_pays', { year, supplier_id: d?.supplier_id }, !!d?.supplier_id);
-  const xq = useRpcData('rpt_supplier_extras', { year, supplier_id: d?.supplier_id }, !!d?.supplier_id); // trả hàng, chi phí khác
+  const xq0 = useRpcData('rpt_supplier_extras', { year, supplier_id: d?.supplier_id }, !!d?.supplier_id); // trả hàng, chi phí khác
   const { data: bd, loading: bdLoading } = useRpcData('supplier_debt_board', { year, supplier_id: d?.supplier_id }, !!d?.supplier_id && can('xem_thu_chi')); // nợ chuyển từ năm trước
+  const xd = useMemo(() => xq0.data && { ...xq0.data, returns: (xq0.data.returns || []).map((r) => (r.qty ? { ...r, product_name: plainName(r.product_name) } : r)) }, [xq0.data]);
+  const xq = { ...xq0, data: xd };
   const pick = (v) => { setSid(v); lsSet(v); };
   const sup = d?.suppliers.find((s) => s.id === d.supplier_id);
   const supName = sup?.name || 'Thanh Hải Xưởng';
   const years = useMemo(() => Array.from({ length: 6 }, (_, i) => thisYear - i).map((y) => ({ value: y, label: `Năm ${y}` })), [thisYear]);
   const supOpts = useMemo(() => (d?.suppliers || []).map((s) => ({ value: s.id, label: s.name + (s.receipts ? ` — ${s.receipts} lần nhập` : '') })), [d]);
 
-  const lines = d?.lines || [];
+  // Tên hàng trên trang và trong tệp xuất: bỏ thông số kích thước, cân nặng ghi sau tên (danh mục hàng giữ nguyên)
+  const lines = useMemo(() => (d?.lines || []).map((l) => ({ ...l, product_name: plainName(l.product_name) })), [d]);
   const byMonth = useMemo(() => MONTHS.map((m) => {
     const ls = lines.filter((l) => monthOf(l) === m);
     return { key: m, month: m, lines: ls, receipts: new Set(ls.map((l) => l.receipt_id)).size, customers: new Set(ls.map((l) => l.customer_name).filter(Boolean)).size, amount: sum(ls) };

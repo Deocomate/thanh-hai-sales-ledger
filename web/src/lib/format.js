@@ -85,6 +85,10 @@ export const match = (text, q) => {
   return norm(q).split(/\s+/).every((w) => !w || t.includes(w));
 };
 
+// Tên hàng gọn: bỏ thông số ghi sau tên (" - L180 x W190 x D8 - 1.34", " - 15.5v/m2; 2.3v/md"); số nằm trong tên (15x44, 25cm) giữ nguyên.
+const SPEC_TAIL = /\s+[-–]\s+(?:[LWHDRØ]\s?\d|\d+(?:[.,]\d+)?\s*(?:$|[-–;]|(?:v|viên|kg)(?:\s*\/|\s*$))).*$/iu;
+export const plainName = (name) => String(name || '').replace(SPEC_TAIL, '').trim();
+
 // Tìm và xếp theo độ khớp (như KiotViet): lọc giống match(), rồi đưa món khớp sát nhất lên đầu TRƯỚC khi cắt bớt.
 // keys(x) = { codes: [mã, SKU, mã vạch, SĐT…], name, text: các chữ khác chỉ dùng để lọc }.
 // Thứ tự: mã trùng hẳn → mã bắt đầu bằng → tên trùng → tên bắt đầu bằng → cụm từ ở đầu một từ trong tên

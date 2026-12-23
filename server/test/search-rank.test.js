@@ -1,6 +1,6 @@
 // Kiểm thử ô tìm kiếm: kết quả xếp theo độ khớp (mã trùng, tên bắt đầu bằng… lên đầu) và xếp trước khi cắt bớt
 import { suite, finish } from './harness.js';
-import { searchRank } from '../../web/src/lib/format.js';
+import { searchRank, plainName } from '../../web/src/lib/format.js';
 
 const { G, C } = suite();
 const P = [
@@ -27,5 +27,17 @@ C('Ô trống giữ nguyên thứ tự gốc', searchRank(P, '', keys).map((p) =
 G('Xếp trước rồi mới cắt bớt (món khớp sát nhất không bị cắt mất)');
 const many = [...Array.from({ length: 100 }, (_, i) => ({ sku: `A${i}`, name: `Ngói âm 27 mẫu số ${i}` })), { sku: 'Z9', name: 'Ngói âm 27' }];
 C('Món ở cuối danh mục vẫn lên đầu dù chỉ lấy 60 dòng', searchRank(many, 'ngoi am 27', keys, 60)[0].sku, 'Z9');
+
+G('Tên hàng gọn: bỏ thông số ghi sau tên');
+for (const [a, b] of [
+  ['Diềm âm 27 xanh đồng sen bông có lỗ - L180 x W190 x D8 - 1.34', 'Diềm âm 27 xanh đồng sen bông có lỗ'],
+  ['Ngói âm 27 đỏ cờ - L180 x W190 - 0.94', 'Ngói âm 27 đỏ cờ'],
+  ['Gạch cổ Huế CN 15x44 hoa dây - 15.5v/m2; 2.3v/md', 'Gạch cổ Huế CN 15x44 hoa dây'],
+  ['Gạch cổ Huế hoa xoắn 24x28 - 15v/m2', 'Gạch cổ Huế hoa xoắn 24x28'],
+  ['Đao gốm mini 25cm', 'Đao gốm mini 25cm'],
+  ['Gạch mosaic vuông 15x15', 'Gạch mosaic vuông 15x15'],
+  ['Ngói hài - loại 2 lỗ', 'Ngói hài - loại 2 lỗ'],
+  ['Ngói hài - 27 đỏ cờ', 'Ngói hài - 27 đỏ cờ'],
+]) C(a, plainName(a), b);
 
 finish('Tìm kiếm xếp theo độ khớp');

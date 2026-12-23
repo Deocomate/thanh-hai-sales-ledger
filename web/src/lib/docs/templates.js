@@ -449,7 +449,8 @@ const OFFICIAL_MARGIN = { top: 20, right: 20, bottom: 20, left: 30 };
 // Bảng nhiều cột: lề phải 15 để hợp đồng 6 mặt hàng vẫn gọn một trang
 const OFFICIAL_WIDE = { ...OFFICIAL_MARGIN, right: 15 };
 const TYPE_MARGIN = { bien_ban: OFFICIAL_MARGIN, phieu_xuat_kho: OFFICIAL_WIDE, hd_van_chuyen: OFFICIAL_WIDE, cn_xuat_xuong: OFFICIAL_MARGIN, doi_chieu_sl: OFFICIAL_MARGIN, doi_chieu_tt: OFFICIAL_MARGIN,
-  don_dat_hang: { top: 15, right: 18, bottom: 15, left: 20 }, de_nghi_tam_ung: { top: 20, right: 20, bottom: 15, left: 19 }, de_nghi_tt: { top: 20, right: 20, bottom: 15, left: 19 } };
+  // Đơn đặt hàng (công ty, cá nhân): lề trên rộng 25 mm ở mọi trang, bằng chân trang của chứng từ nhiều trang
+  don_dat_hang: { top: 25, right: 18, bottom: 15, left: 20 }, don_dat_hang_cn: { ...DEFAULT_MARGIN, top: 25 }, de_nghi_tam_ung: { top: 20, right: 20, bottom: 15, left: 19 }, de_nghi_tt: { top: 20, right: 20, bottom: 15, left: 19 } };
 export const defaultMargin = (type) => ({ ...(TYPE_MARGIN[type] || DEFAULT_MARGIN) });
 export function defaultTemplate(type, ds) {
   const cfg = ds?.types?.[type] || {};

@@ -480,4 +480,23 @@ C('Sửa hóa đơn: kho trả lại 20 viên mã 1, đơn đặt còn đúng ph
 C('Sửa hóa đơn: khoản thu vẫn trừ vào hóa đơn', iE?.paid, 300000);
 C('Sửa hóa đơn: đơn vẫn 2 hóa đơn', (await api.q('order_invoices', TH, [['order_id', 'eq', sE.id]])).length, 2);
 
+// Đổi giá trên hóa đơn: dòng đã giao ở hóa đơn khác thì tách riêng, hóa đơn kia và phần chưa giao giữ giá cũ
+const other = async () => (await api.q('order_invoices', TH, [['order_id', 'eq', sE.id]])).find((x) => x.id !== hd1.id);
+const oth0 = (await other()).total; const onE2 = (await prod(PE1)).on_hand;
+const eq = (a) => a.reduce((t, l) => t + l.qty, 0);
+await E('Giá âm bị chặn', () => api.call('edit_delivery', { id: hd1.id, request_id: rid(), lines: [{ order_line_id: eLines[0].id, qty: 40, unit_price: -1 }] }), 'không được âm');
+await E('Chiết khấu trên 100% bị chặn', () => api.call('edit_delivery', { id: hd1.id, request_id: rid(), lines: [{ order_line_id: eLines[0].id, qty: 40, discount_pct: 101 }] }), 'chiết khấu');
+await api.call('edit_delivery', { id: hd1.id, request_id: rid(), lines: [{ order_line_id: eLines[0].id, qty: 40, unit_price: 9000, discount_pct: 10 }, { order_line_id: eLines[1].id, qty: 10, unit_price: 4000 }] });
+const iP = (await api.q('order_invoices', TH, [['id', 'eq', hd1.id]]))[0];
+const eL3 = await api.q('sales_order_lines', TH, [['order_id', 'eq', sE.id]], 'line_no');
+C('Đổi giá hóa đơn: 40×9.000 −10% + 10×4.000 + phí 50.000; khoản thu giữ nguyên', [iP.code, iP.total, iP.paid], [hd1.code, 414000, 300000]);
+C('Đổi giá hóa đơn: hóa đơn khác không đổi tiền', (await other()).total, oth0);
+C('Đổi giá hóa đơn: dòng cũ 60 viên giá 10.000 (đã giao 20), dòng tách 40 viên giá 9.000; tổng số đặt không đổi',
+  [eL3.map((l) => [l.qty, l.unit_price, l.delivered_qty]), eq(eL3)], [[[60, 10000, 20], [50, 4000, 10], [40, 9000, 40]], 150]);
+C('Đổi giá hóa đơn: tồn kho không đổi', (await prod(PE1)).on_hand, onE2);
+const split = eL3[2].id;
+await api.call('edit_delivery', { id: hd1.id, request_id: rid(), lines: [{ order_line_id: split, qty: 40, unit_price: 9500, discount_pct: 0 }, { order_line_id: eLines[1].id, qty: 10 }] });
+C('Đổi giá lần nữa: sửa ngay dòng đã tách, không tách thêm', [(await api.q('sales_order_lines', TH, [['order_id', 'eq', sE.id]])).length,
+  (await api.q('order_invoices', TH, [['id', 'eq', hd1.id]]))[0].total, (await other()).total], [3, 470000, oth0]);
+
 finish('Nghiệp vụ bán hàng');

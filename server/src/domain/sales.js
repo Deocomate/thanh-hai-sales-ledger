@@ -611,6 +611,7 @@ export function cancel_delivery(p) {
 // Nút "Chỉnh sửa" ở chi tiết hóa đơn HD của đơn đặt hàng: sửa riêng hóa đơn này (số lượng từng dòng, thêm / bỏ dòng của đơn, ngày,
 // phí vận chuyển, ghi chú). Giữ nguyên mã HD; hàng nhập lại kho rồi xuất lại theo số mới; khoản thu đã trừ vào hóa đơn, vận đơn, chuyến xe,
 // thông tin in vẫn gắn với hóa đơn. Hàng thêm mới / lấy vượt số đặt: giao diện ghi vào đơn đặt (save_sales_order) trước rồi mới gọi lệnh này.
+// Đổi đơn giá / chiết khấu (unit_price theo đơn vị cơ bản, discount_pct): chỉ áp dụng cho hóa đơn này, xem priceForInvoice.
 export function edit_delivery(p) {
   const d = one(`select * from deliveries where id = ?`, p.id);
   if (!d) fail('Không tìm thấy hóa đơn');
@@ -629,8 +630,9 @@ export function edit_delivery(p) {
     const before = deliveryLinesText(d.id);
     const allocs = all(`select id from payment_allocations where delivery_id = ?`, d.id).map((r) => r.id);
     const u = undoDelivery(d, null, true);
+    const priced = priceForInvoice(o, p.lines);
     const v = one(`select paid_net, deposit_used from v_sales_orders where id = ?`, o.id);
-    const g = doDeliver(o.id, date, p.lines, ship, note, false, Math.min(d.deposit_used, Math.max(rnd(v.paid_net - v.deposit_used), 0)), true,
+    const g = doDeliver(o.id, date, priced.lines, ship, note, false, Math.min(d.deposit_used, Math.max(rnd(v.paid_net - v.deposit_used), 0)), true,
       { id: d.id, code: d.code, created_at: d.created_at, created_by: d.created_by });
     if (allocs.length) run(`update payment_allocations set delivery_id = ? where id in (select value from json_each(?))`, d.id, JSON.stringify(allocs));
     if (u.shipments.length) run(`update shipments set delivery_id = ? where id in (select value from json_each(?))`, d.id, JSON.stringify(u.shipments));
@@ -639,12 +641,45 @@ export function edit_delivery(p) {
     const fmt = (x) => x.split('-').reverse().join('/');
     logOrder(o.id, 'sua', `Sửa hóa đơn ${d.code}`, [
       ...(before.join('|') !== after.join('|') ? ['Trước: ' + before.join('; '), 'Sau: ' + after.join('; ')] : []),
+      ...priced.log,
       date !== d.delivery_date ? `Ngày: ${fmt(d.delivery_date)} → ${fmt(date)}` : null,
       ship !== d.shipping_fee ? `Phí vận chuyển: ${vnd(d.shipping_fee)} → ${vnd(ship)}` : null,
       (note ?? null) !== (d.note ?? null) ? `Ghi chú: ${d.note || '—'} → ${note || '—'}` : null,
       g.receipts.length ? `Tự lập phiếu nhập hàng ${g.receipts.join(', ')} (NCC / xưởng giao thẳng cho khách)` : null].filter(Boolean));
     return { id: d.id, code: d.code, receipts: g.receipts };
   });
+}
+
+// Giá riêng của một hóa đơn đang sửa (gọi sau khi đã tháo hóa đơn). Giá nằm ở dòng của đơn đặt, nên:
+// - dòng chỉ hóa đơn này lấy: đổi giá ngay trên dòng;
+// - dòng đã giao ở hóa đơn khác: tách đúng số lượng của hóa đơn này thành dòng mới mang giá mới, dòng cũ và các hóa đơn khác giữ nguyên giá.
+// Trả về các dòng để giao lại (đã trỏ sang dòng tách) và nội dung ghi lịch sử.
+function priceForInvoice(o, lines) {
+  const log = [];
+  const out = lines.map((ln) => {
+    const q = num(ln.qty) ?? 0;
+    const sl = q > 0 ? one(`select l.*, x.sku from sales_order_lines l join products x on x.id = l.product_id where l.id = ? and l.order_id = ?`, ln.order_line_id, o.id) : null;
+    if (!sl) return ln;
+    const price = num(ln.unit_price) ?? sl.unit_price;
+    const disc = num(ln.discount_pct) ?? sl.discount_pct;
+    if (Math.abs(price - sl.unit_price) < 1e-6 && Math.abs(disc - sl.discount_pct) < 1e-9) return ln;
+    if (price < 0) fail(`${sl.sku}: đơn giá không được âm`);
+    if (disc < 0 || disc > 100) fail(`${sl.sku}: chiết khấu phải từ 0 đến 100%`);
+    const text = (pr, dc) => `${vnd(pr * (sl.unit_conv || 1))}${dc ? ` (CK ${dc}%)` : ''}`;
+    log.push(`Giá ${sl.sku}: ${text(sl.unit_price, sl.discount_pct)} → ${text(price, disc)}`);
+    if (!(sl.delivered_qty > 0)) {
+      run(`update sales_order_lines set unit_price = ?, discount_pct = ?, custom_price = 1 where id = ?`, price, disc, sl.id);
+      return ln;
+    }
+    const rem = sl.qty - sl.cancelled_qty - sl.delivered_qty;
+    if (q > rem) fail(`Giao vượt số lượng còn phải giao (dòng ${sl.line_no}: còn ${rem})`);
+    run(`update sales_order_lines set qty = qty - ? where id = ?`, q, sl.id);
+    const id = uuid();
+    insert('sales_order_lines', { id, order_id: o.id, book_id: o.book_id, line_no: one(`select max(line_no) as n from sales_order_lines where order_id = ?`, o.id).n + 1,
+      product_id: sl.product_id, qty: q, unit_price: price, discount_pct: disc, note: sl.note, unit_name: sl.unit_name, unit_conv: sl.unit_conv, custom_price: 1 });
+    return { ...ln, order_line_id: id };
+  });
+  return { lines: out, log };
 }
 
 // Hủy hẳn một phiếu giao: hàng nhập lại kho đúng giá vốn đã xuất, số đã giao của đơn giảm, điểm tích của đợt bị trừ.

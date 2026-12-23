@@ -361,7 +361,11 @@ select r.id, r.book_id, r.code, r.order_id, o.code as order_code, o.kind as orde
     join deliveries d on d.id = dl.delivery_id where l.return_id = r.id order by d.delivery_date desc limit 1) end as invoice_id,
   -- Mọi hóa đơn có hàng trong phiếu trả (một đơn đặt hàng có thể giao nhiều hóa đơn)
   case when o.kind = 'dat_hang' then (select group_concat(code, ', ') from (select distinct d.code from sales_return_lines l
-    join delivery_lines dl on dl.id = l.delivery_line_id join deliveries d on d.id = dl.delivery_id where l.return_id = r.id order by d.code)) else o.code end as invoice_codes
+    join delivery_lines dl on dl.id = l.delivery_line_id join deliveries d on d.id = dl.delivery_id where l.return_id = r.id order by d.code)) else o.code end as invoice_codes,
+  -- Phiếu trả nhà cung cấp lập kèm lần khách trả này
+  (select json_group_array(json_object('id', t.id, 'code', t.code, 'supplier_name', s.name,
+      'value', case when can_cost(r.book_id) then (select sum(tl.value) from supplier_return_lines tl where tl.return_id = t.id) end) order by t.code)
+    from supplier_returns t join suppliers s on s.id = t.supplier_id where t.sales_return_id = coalesce(r.group_id, r.id) and t.cancelled_at is null) as supplier_returns
 from sales_returns r join sales_orders o on o.id = r.order_id left join customers c on c.id = o.customer_id
 left join (select l.return_id, sum(l.revenue) as revenue, sum(l.cogs) as cogs,
    json_group_array(json_object('sku', p.sku, 'name', p.name, 'unit', p.unit, 'qty', l.qty, 'revenue', l.revenue, 'fee', l.fee,
@@ -489,7 +493,7 @@ left join (select l.receipt_id, sum(l.value) as value, sum(l.qty) as qty, sum(l.
 
 create view v_supplier_returns as
 select r.id, r.book_id, r.code, r.po_id, po.code as po_code, r.supplier_id, s.code as supplier_code, s.name as supplier_name,
-  r.return_date, r.reason, r.note, r.created_at, r.created_by, u.name as created_by_name, r.discount,
+  r.return_date, r.reason, r.note, r.created_at, r.created_by, u.name as created_by_name, r.discount, r.sales_return_id,
   r.cancelled_at, r.cancel_reason, case when r.cancelled_at is null then 'Đã trả hàng' else 'Đã hủy' end as status_label,
   r.refund_payment_id, rp.code as refund_code, case when rp.voided = 0 then rp.amount else 0 end as refunded,
   x.goods_total, x.value, x.qty, x.lines,

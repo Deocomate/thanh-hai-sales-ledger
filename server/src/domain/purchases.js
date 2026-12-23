@@ -379,68 +379,71 @@ export function supplier_return(p) {
   requirePerm(b, 'nhap_hang');
   const supplierId = po ? po.supplier_id : p.supplier_id;
   if (!one(`select 1 from suppliers where id = ? and book_id = ?`, supplierId, b)) fail('Chưa chọn nhà cung cấp');
-  return once(p, b, 'supplier_return', () => {
-    const d = asDate(p.date) || today();
-    checkDate(b, d);
-    checkTxnDate(b, 'tra_ncc', d);
-    const used = {}; const items = [];
-    for (const ln of p.lines || []) {
-      const q = num(ln.qty) ?? 0;
-      if (q < 0) fail('Số lượng trả không được âm');
-      if (q === 0) continue;
-      let gl = null, pr, cost;
-      if (nz(ln.receipt_line_id)) {
-        if (!po) fail('Dòng theo phiếu nhập phải lập từ phiếu nhập đó');
-        gl = one(`select x.* from goods_receipt_lines x join goods_receipts g on g.id = x.receipt_id where x.id = ? and g.po_id = ? and g.cancelled_at is null`, ln.receipt_line_id, po.id);
-        if (!gl) fail(`Dòng nhận hàng không thuộc đơn ${po.code}`);
-        if (q > gl.qty - gl.returned_qty) fail(`Số lượng trả vượt số đã nhận (còn ${gl.qty - gl.returned_qty})`);
-        pr = one(`select * from products where id = ?`, gl.product_id);
-        cost = gl.unit_cost;
-      } else {
-        if (po) fail(`Chọn hàng trả từ các dòng đã nhận của ${po.code}`);
-        pr = one(`select * from products where id = ? and book_id = ?`, ln.product_id, b);
-        if (!pr) fail('Chưa chọn hàng trả');
-        if (pr.is_kit || pr.product_type === 'dich_vu') fail(`"${pr.name}" không quản lý tồn kho, không trả hàng nhập được`);
-        cost = avgCost(pr);
-      }
-      used[pr.id] = (used[pr.id] || 0) + q;
-      if (used[pr.id] > pr.on_hand) fail(`Tồn kho của ${pr.sku} chỉ còn ${pr.on_hand} — không đủ để trả nhà cung cấp`);
-      const price = num(ln.unit_price) ?? cost;
-      if (price < 0) fail(`${pr.sku}: giá trả lại không được âm`);
-      items.push({ gl, pr, q, price, cost });
-    }
-    if (!items.length) fail('Chưa nhập số lượng trả');
-    const gross = items.reduce((s, x) => s + x.q * x.price, 0);
-    const disc = num(p.discount) ?? 0;
-    if (disc < 0) fail('Giảm giá không được âm');
-    if (disc > rnd(gross)) fail('Giảm giá lớn hơn tổng tiền hàng trả');
-    const target = rnd(gross - disc); const k = gross > 0 ? (gross - disc) / gross : 0;
-    let acc = 0;
-    items.forEach((x, i) => { x.value = i === items.length - 1 ? target - acc : rnd(x.q * x.price * k); acc += x.value; });
+  return once(p, b, 'supplier_return', () => doSupplierReturn(b, po, supplierId, p));
+}
 
-    const rc = nextCode(b, 'TN'); const rid = uuid();
-    insert('supplier_returns', { id: rid, book_id: b, code: rc, po_id: po?.id ?? null, supplier_id: supplierId, return_date: d, reason: trimNz(p.reason), note: trimNz(p.note),
-      discount: disc, created_by: ctx.uid, created_at: nowIso() });
-    for (const x of items) {
-      const lid = uuid();
-      const v = -postMove(b, x.pr.id, d, -x.q, null, 'tra_ncc', rid, rc, lid, trimNz(p.reason), x.gl ? rnd(x.q * x.cost) : null);
-      insert('supplier_return_lines', { id: lid, return_id: rid, book_id: b, receipt_line_id: x.gl?.id ?? null, product_id: x.pr.id, qty: x.q,
-        unit_cost: v / x.q, unit_price: x.price, value: x.value, cost_value: v });
-      if (x.gl) {
-        run(`update goods_receipt_lines set returned_qty = returned_qty + ? where id = ?`, x.q, x.gl.id);
-        run(`update purchase_order_lines set returned_qty = returned_qty + ? where id = ?`, x.q, x.gl.po_line_id);
-      }
+// auto: { salesReturnId } — tự lập khi khách trả hàng: hàng vừa về kho đi thẳng lại NCC nên không kiểm tồn (sổ đang âm kho vẫn trả được)
+export function doSupplierReturn(b, po, supplierId, p, auto = null) {
+  const d = asDate(p.date) || today();
+  checkDate(b, d);
+  if (!auto) checkTxnDate(b, 'tra_ncc', d);
+  const used = {}; const items = [];
+  for (const ln of p.lines || []) {
+    const q = num(ln.qty) ?? 0;
+    if (q < 0) fail('Số lượng trả không được âm');
+    if (q === 0) continue;
+    let gl = null, pr, cost;
+    if (nz(ln.receipt_line_id)) {
+      if (!po) fail('Dòng theo phiếu nhập phải lập từ phiếu nhập đó');
+      gl = one(`select x.* from goods_receipt_lines x join goods_receipts g on g.id = x.receipt_id where x.id = ? and g.po_id = ? and g.cancelled_at is null`, ln.receipt_line_id, po.id);
+      if (!gl) fail(`Dòng nhận hàng không thuộc đơn ${po.code}`);
+      if (q > gl.qty - gl.returned_qty) fail(`Số lượng trả vượt số đã nhận (còn ${gl.qty - gl.returned_qty})`);
+      pr = one(`select * from products where id = ?`, gl.product_id);
+      cost = gl.unit_cost;
+    } else {
+      if (po) fail(`Chọn hàng trả từ các dòng đã nhận của ${po.code}`);
+      pr = one(`select * from products where id = ? and book_id = ?`, ln.product_id, b);
+      if (!pr) fail('Chưa chọn hàng trả');
+      if (pr.is_kit || pr.product_type === 'dich_vu') fail(`"${pr.name}" không quản lý tồn kho, không trả hàng nhập được`);
+      cost = avgCost(pr);
     }
-    let pay = null;
-    const refund = num(p.refund?.amount) ?? 0;
-    if (refund > 0) {
-      requirePerm(b, 'thu_chi');
-      pay = doPayment(b, { kind: 'ncc_hoan', date: d, fund_id: p.refund.fund_id, party_id: supplierId, amount: refund, method: p.refund.method,
-        note: 'NCC hoàn tiền trả hàng ' + rc, allocations: po ? [{ doc_type: 'don_mua', doc_id: po.id, amount: refund }] : [] });
-      run(`update supplier_returns set refund_payment_id = ? where id = ?`, pay.id, rid);
+    used[pr.id] = (used[pr.id] || 0) + q;
+    if (!auto?.skipStock && used[pr.id] > pr.on_hand) fail(`Tồn kho của ${pr.sku} chỉ còn ${pr.on_hand} — không đủ để trả nhà cung cấp`);
+    const price = num(ln.unit_price) ?? cost;
+    if (price < 0) fail(`${pr.sku}: giá trả lại không được âm`);
+    items.push({ gl, pr, q, price, cost });
+  }
+  if (!items.length) fail('Chưa nhập số lượng trả');
+  const gross = items.reduce((s, x) => s + x.q * x.price, 0);
+  const disc = num(p.discount) ?? 0;
+  if (disc < 0) fail('Giảm giá không được âm');
+  if (disc > rnd(gross)) fail('Giảm giá lớn hơn tổng tiền hàng trả');
+  const target = rnd(gross - disc); const k = gross > 0 ? (gross - disc) / gross : 0;
+  let acc = 0;
+  items.forEach((x, i) => { x.value = i === items.length - 1 ? target - acc : rnd(x.q * x.price * k); acc += x.value; });
+
+  const rc = nextCode(b, 'TN'); const rid = uuid();
+  insert('supplier_returns', { id: rid, book_id: b, code: rc, po_id: po?.id ?? null, supplier_id: supplierId, return_date: d, reason: trimNz(p.reason), note: trimNz(p.note),
+    discount: disc, sales_return_id: auto?.salesReturnId ?? null, created_by: ctx.uid, created_at: nowIso() });
+  for (const x of items) {
+    const lid = uuid();
+    const v = -postMove(b, x.pr.id, d, -x.q, null, 'tra_ncc', rid, rc, lid, trimNz(p.reason), x.gl ? rnd(x.q * x.cost) : null);
+    insert('supplier_return_lines', { id: lid, return_id: rid, book_id: b, receipt_line_id: x.gl?.id ?? null, product_id: x.pr.id, qty: x.q,
+      unit_cost: v / x.q, unit_price: x.price, value: x.value, cost_value: v });
+    if (x.gl) {
+      run(`update goods_receipt_lines set returned_qty = returned_qty + ? where id = ?`, x.q, x.gl.id);
+      run(`update purchase_order_lines set returned_qty = returned_qty + ? where id = ?`, x.q, x.gl.po_line_id);
     }
-    return { id: rid, code: rc, refund_code: pay?.code ?? null };
-  });
+  }
+  let pay = null;
+  const refund = num(p.refund?.amount) ?? 0;
+  if (refund > 0) {
+    requirePerm(b, 'thu_chi');
+    pay = doPayment(b, { kind: 'ncc_hoan', date: d, fund_id: p.refund.fund_id, party_id: supplierId, amount: refund, method: p.refund.method,
+      note: 'NCC hoàn tiền trả hàng ' + rc, allocations: po ? [{ doc_type: 'don_mua', doc_id: po.id, amount: refund }] : [] });
+    run(`update supplier_returns set refund_payment_id = ? where id = ?`, pay.id, rid);
+  }
+  return { id: rid, code: rc, refund_code: pay?.code ?? null };
 }
 
 // Hủy phiếu trả hàng nhập: nhập lại kho đúng giá trị đã xuất, công nợ NCC trở lại như trước
@@ -448,6 +451,10 @@ export function cancel_supplier_return(p) {
   const r = one(`select * from supplier_returns where id = ?`, p.id);
   if (!r) fail('Không tìm thấy phiếu trả hàng nhập');
   requirePerm(r.book_id, 'nhap_hang');
+  return doCancelSupplierReturn(r, p.reason);
+}
+
+export function doCancelSupplierReturn(r, reason) {
   if (r.cancelled_at) fail(`Phiếu ${r.code} đã hủy`);
   const pay = r.refund_payment_id ? one(`select code, voided from payments where id = ?`, r.refund_payment_id) : null;
   if (pay && !pay.voided) fail(`Hãy hủy phiếu thu ${pay.code} (NCC hoàn tiền) trước`);
@@ -461,6 +468,6 @@ export function cancel_supplier_return(p) {
       run(`update purchase_order_lines set returned_qty = returned_qty - ? where id = ?`, l.qty, gl.po_line_id);
     }
   }
-  run(`update supplier_returns set cancelled_at = ?, cancel_reason = ? where id = ?`, nowIso(), trimNz(p.reason), r.id);
+  run(`update supplier_returns set cancelled_at = ?, cancel_reason = ? where id = ?`, nowIso(), trimNz(reason), r.id);
   return { ok: true };
 }

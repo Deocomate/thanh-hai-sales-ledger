@@ -26,6 +26,7 @@ import { OrderDocMenu, OrderDocLauncher } from '../components/DocMenu.jsx';
 import { SaleDetail, PurchaseFromInvoice } from './OrderInvoice.jsx';
 import { PAY_TERMS, payTermLabel } from '../lib/pay-term.js';
 import { OrderLedger } from './OrderLedger.jsx';
+import { SupplierReturnPlan } from '../components/SupplierReturnPlan.jsx';
 import { groupTaken, allocReturn } from '../lib/return-alloc.js';
 
 // ===================== DANH SÁCH ĐƠN BÁN =====================
@@ -757,6 +758,7 @@ export function ReturnDialog({ order, deliveryId, invoiceCode, customer, onClose
   const [date, setDate] = useState(todayVN()); const [reason, setReason] = useState('');
   const [refund, setRefund] = useState(null); const [fund, setFund] = useState(''); const [fee, setFee] = useState(null);
   useEffect(() => { if (!fund && funds.data?.length) setFund(funds.data[0].id); }, [funds.data]);
+  const [toSup, setToSup] = useState(true);   // tự lập phiếu trả nhà cung cấp theo giá nhập
   const switchMode = (m) => { setMode(m); setQ({}); setRs({}); };
   const groups = useMemo(() => (total ? groupTaken(every.data, { date, limitDays: settings.return_limit ? Number(settings.return_limit_days) || 0 : 0,
     firstDelivery: deliveryId, firstOrder: order?.id }).map((g) => ({ ...g, ...allocReturn(g.lots, q[g.id]) })) : []), [total, every.data, date, q, settings.return_limit, settings.return_limit_days]);
@@ -781,9 +783,9 @@ export function ReturnDialog({ order, deliveryId, invoiceCode, customer, onClose
   useEffect(() => { setRefund(canRefund || null); }, [canRefund]);
   const slips = Object.keys(byOrder).length;
   const save = async () => {
-    const body = { date, reason, fee_pct: Number(fee) || 0, lines: picked.map((x) => ({ delivery_line_id: x.line.id, qty: x.qty, restock: x.restock })), refund: refund > 0 ? { amount: refund, fund_id: fund } : null };
+    const body = { to_supplier: toSup, date, reason, fee_pct: Number(fee) || 0, lines: picked.map((x) => ({ delivery_line_id: x.line.id, qty: x.qty, restock: x.restock })), refund: refund > 0 ? { amount: refund, fund_id: fund } : null };
     const r = await run(total ? 'sales_return_total' : 'sales_return', { ...body, ...(total ? { customer_id: cid } : { order_id: order.id }) },
-      (x) => `Đã lập phiếu trả ${x.code}${x.refund_code ? ' · hoàn tiền ' + x.refund_code : ''}`);
+      (x) => `Đã lập phiếu trả ${x.code}${x.refund_code ? ' · hoàn tiền ' + x.refund_code : ''}${x.supplier_codes?.length ? ' · trả nhà cung cấp ' + x.supplier_codes.join(', ') : ''}`);
     if (r) onClose();
   };
   const restockCol = { key: 's', label: 'Nhập lại kho?', render: (l) => <Check checked={rs[l.id] !== false} onChange={(v) => setRs((s) => ({ ...s, [l.id]: v }))}>{rs[l.id] === false ? 'Hàng lỗi – ghi hao hụt' : 'Nhập lại để bán'}</Check> };
@@ -821,6 +823,8 @@ export function ReturnDialog({ order, deliveryId, invoiceCode, customer, onClose
           restockCol,
         ]} />
       )}
+      <Check checked={toSup} onChange={setToSup}>Tự lập phiếu trả hàng cho nhà cung cấp đã nhập, đúng giá nhập (không trừ phí trả hàng)</Check>
+      {toSup && picked.length > 0 && !over.length && <SupplierReturnPlan params={{ date, lines: picked.map((x) => ({ delivery_line_id: x.line.id, qty: x.qty })) }} />}
       <div className="grid">
         <Field label="Ngày trả"><DateInput value={date} onChange={setDate} max={todayVN()} /></Field>
         <Field label="Lý do"><Input value={reason} onChange={setReason} placeholder="vd. Vỡ khi vận chuyển" /></Field>

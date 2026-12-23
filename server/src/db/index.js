@@ -87,6 +87,7 @@ const ADDED_COLUMNS = [
   ['payments', 'ref_no', 'text'],
   ['payments', 'edit_log', "text not null default '[]'"],
   ['sales_returns', 'group_id', 'text'], // trả gộp theo tổng số khách đã lấy: các phiếu của cùng một lần trả
+  ['supplier_returns', 'sales_return_id', 'text'], // tự lập khi khách trả hàng: id phiếu khách trả (hoặc group_id của lần trả gộp)
   ['sales_returns', 'fee', 'real not null default 0 check (fee >= 0)'],
   ['sales_return_lines', 'fee', 'real not null default 0 check (fee >= 0)'],
   ['products', 'pack_weight', 'real check (pack_weight is null or pack_weight >= 0)'],
@@ -261,7 +262,7 @@ function relaxSupplierReturns(db) {
       create table supplier_returns_new (
         id text primary key, book_id text not null references books(id) on delete cascade, code text not null,
         po_id text references purchase_orders(id), supplier_id text not null references suppliers(id),
-        return_date text not null, reason text, note text, discount real not null default 0, refund_payment_id text,
+        return_date text not null, reason text, note text, discount real not null default 0, refund_payment_id text, sales_return_id text,
         created_by text, created_at text not null, cancelled_at text, cancel_reason text);
       insert into supplier_returns_new (id, book_id, code, po_id, supplier_id, return_date, reason, note, created_by, created_at)
         select r.id, r.book_id, r.code, r.po_id, po.supplier_id, r.return_date, r.reason, r.note, r.created_by, r.created_at

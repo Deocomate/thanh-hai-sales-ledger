@@ -166,6 +166,7 @@ Nếu bản mới đổi cấu trúc dữ liệu, máy chủ tự sao lưu rồi
 | **Trả hàng nhập** | Xuất kho (theo giá đã nhập, hoặc giá vốn bình quân nếu lập riêng) và giảm nợ nhà cung cấp theo **giá trả lại** |
 | Bước sản xuất | Chờ sản xuất → Đang sản xuất → Đang trong lò → Đã sản xuất, chưa giao hàng → Đang giao về. "Đã nhận một phần / đủ" do phần mềm tự cập nhật |
 | **Khách trả hàng** | Đảo doanh thu và giá vốn theo đúng giá lúc giao. Hàng lỗi không nhập lại thì ghi vào hao hụt |
+| **Khách trả thì trả luôn nhà cung cấp** | Hộp Trả hàng có sẵn dấu chọn tự lập phiếu trả hàng nhập (TN) cho nhà cung cấp đã nhập món đó, **đúng giá nhập**, không trừ phí trả hàng của khách; công nợ nhà cung cấp giảm theo. Bỏ dấu chọn nếu muốn giữ hàng lại bán. Xóa phiếu khách trả thì phiếu TN kèm theo tự hủy. Phiếu khách trả lập trước đó: mở phiếu, bấm **Lập phiếu trả nhà cung cấp** |
 | **Vỡ, lỗi, thất thoát** | Phiếu điều chỉnh kho có lý do; giá trị tính vào chi phí vận hành |
 | **TikTok** | Phiếu thu ghi đủ số tiền đơn; phí sàn ghi riêng ở **Chi phí** (nhóm "Phí sàn TMĐT") |
 | Xóa / sửa | Không xóa lịch sử. Phiếu sai thì **hủy** (vẫn lưu, có lý do) rồi lập lại. Mọi thay đổi ghi vào Nhật ký |

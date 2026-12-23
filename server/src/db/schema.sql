@@ -429,6 +429,7 @@ create table if not exists supplier_returns (
   reason text, note text,
   discount real not null default 0,
   refund_payment_id text,
+  sales_return_id text,   -- tự lập khi khách trả hàng: id phiếu khách trả (hoặc group_id của lần trả gộp nhiều hóa đơn)
   created_by text, created_at text not null,
   cancelled_at text, cancel_reason text
 );

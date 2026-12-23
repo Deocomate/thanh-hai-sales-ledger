@@ -10,6 +10,7 @@ import * as catalog from './catalog.js';
 import * as stock from './stock.js';
 import * as cash from './cash.js';
 import * as sales from './sales.js';
+import * as returnToSupplier from './return-to-supplier.js';
 import * as purchases from './purchases.js';
 import * as reports from './reports.js';
 import * as query from './query.js';
@@ -65,6 +66,7 @@ export const RPC = {
   ...pick(supplierPays, ['rpt_supplier_pays']),
   ...pick(receivables, ['supplier_ledger', 'supplier_debt_board', 'customer_ledger', 'preview_receipt', 'record_receipt', 'apply_prepaid']),
   ...pick(sales, ['save_sales_order', 'confirm_sales_order', 'update_order_info', 'set_delivery_date', 'update_delivery_info', 'cancel_sales_order', 'cancel_remaining', 'deliver', 'cancel_delivery', 'edit_delivery', 'sales_return', 'sales_return_total', 'delete_sales_return', 'backfill_direct_receipts', 'last_prices']),
+  ...pick(returnToSupplier, ['supplier_return_plan', 'sales_return_to_supplier']),
   ...pick(invoiceToOrder, ['invoice_merge_candidates', 'make_order_from_invoices']),
   ...pick(backfillCategory, ['backfill_category_purchases']),
   ...pick(salesDocs, ['sales_docs']),

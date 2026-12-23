@@ -11,6 +11,7 @@ import { logOrder, orderSnapshot, describeChanges, deliveryLinesText } from './o
 import { applyPromos, revertPromos, earnPoints, returnPoints, cancelPoints } from './loyalty.js';
 import { checkTxnDate, checkReturnLimit, checkEinvoiceLock } from './order-rules.js';
 import { doReceive, doCancelReceipt } from './purchases.js';
+import { newPlan, planItem, commitPlan, cancelLinked, returnReason } from './return-to-supplier.js';
 
 export function availabilityWarnings(orderId) {
   return all(`select p.sku, p.name, max(p.on_hand - coalesce(rs.reserved, 0) + x.need, 0) as avail, x.need
@@ -691,11 +692,21 @@ export function sales_return(p) {
   const o = one(`select * from sales_orders where id = ?`, p.order_id);
   if (!o) fail('Không tìm thấy đơn hàng');
   requirePerm(o.book_id, 'ban_hang');
-  return once(p, o.book_id, 'sales_return', () => doSalesReturn(o, p));
+  return once(p, o.book_id, 'sales_return', () => {
+    const plan = bool(p.to_supplier) ? newPlan(o.book_id, asDate(p.date) || today()) : null;
+    const r = doSalesReturn(o, p, null, plan);
+    return { ...r, supplier_codes: returnToSuppliers(plan, r.id, o, [r.code], p) };
+  });
+}
+
+// to_supplier: hàng khách trả được trả luôn cho nhà cung cấp đã nhập, đúng giá nhập (không trừ phí trả hàng của khách)
+function returnToSuppliers(plan, key, o, codes, p) {
+  return plan?.lines.length ? commitPlan(plan, { salesReturnId: key, reason: returnReason(o, codes), note: trimNz(p.reason), skipStock: true }) : [];
 }
 
 // Lập một phiếu trả cho một đơn. groupId: phiếu thuộc một lần trả gộp nhiều hóa đơn (sales_return_total)
-function doSalesReturn(o, p, groupId = null) {
+// plan: gom phần hàng trả luôn cho nhà cung cấp; phần đó không còn là hàng lỗi phải ghi hao hụt
+function doSalesReturn(o, p, groupId = null, plan = null) {
   const d = asDate(p.date) || today();
   checkDate(o.book_id, d);
   checkTxnDate(o.book_id, 'tra_hang', d);
@@ -707,7 +718,7 @@ function doSalesReturn(o, p, groupId = null) {
     const q = num(ln.qty) ?? 0;
     if (q <= 0) continue;
     const restock = bool(ln.restock) ?? true;
-    const dl = one(`select x.*, sl.unit_price * (1 - sl.discount_pct / 100.0) as invoice_price from delivery_lines x
+    const dl = one(`select x.*, dd.delivery_date, sl.unit_price * (1 - sl.discount_pct / 100.0) as invoice_price from delivery_lines x
       join deliveries dd on dd.id = x.delivery_id join sales_order_lines sl on sl.id = x.order_line_id where x.id = ? and dd.order_id = ?`, ln.delivery_line_id, o.id);
     if (!dl) fail(`Dòng giao hàng không thuộc đơn ${o.code}`);
     if (q > dl.qty - dl.returned_qty) fail(`Số lượng trả vượt số đã giao chưa trả (còn ${dl.qty - dl.returned_qty})`);
@@ -729,7 +740,8 @@ function doSalesReturn(o, p, groupId = null) {
       } else cv = rnd(-m.value * q / dl.qty);
       const v = postMove(o.book_id, m.product_id, d, cq, null, 'tra_hang', rid, rc, rlid, p.reason ?? null, cv);
       cg += v;
-      if (!restock) loss.push({ product_id: m.product_id, qty_delta: -cq, value: v });
+      const keep = plan ? planItem(plan, { product_id: m.product_id, qty: cq, delivery_id: dl.delivery_id, order_id: o.id, delivery_date: dl.delivery_date }) : cq;
+      if (!restock && keep > 0) loss.push({ product_id: m.product_id, qty_delta: -keep, value: keep === cq ? v : rnd(v * keep / cq) });
     }
     if (one(`select 1 from products where id = ? and product_type = 'dich_vu'`, dl.product_id)) cg = full ? dl.cogs - one(`select coalesce(sum(cogs), 0) as s from sales_return_lines where delivery_line_id = ? and id <> ?`, dl.id, rlid).s : rnd(dl.cogs * q / dl.qty);
     run(`update sales_return_lines set cogs = ? where id = ?`, cg, rlid);
@@ -794,7 +806,9 @@ export function sales_return_total(p) {
     if (!p.customer_id || orders.some((o) => o.customer_id !== p.customer_id)) fail('Hàng trả phải cùng của một khách hàng');
     const group = orders.length > 1 ? uuid() : null;
     const base = { date: p.date, reason: p.reason, note: p.note, fee_pct: num(p.fee_pct) ?? 0 };
-    const slips = orders.map((o) => doSalesReturn(o, { ...base, lines: byOrder.get(o.id) }, group));
+    const plan = bool(p.to_supplier) ? newPlan(b, asDate(p.date) || today()) : null;
+    const slips = orders.map((o) => doSalesReturn(o, { ...base, lines: byOrder.get(o.id) }, group, plan));
+    const supplier_codes = returnToSuppliers(plan, group || slips[0].id, orders[0], slips.map((x) => x.code), p);
     // Hoàn tiền: một phiếu chi, trừ vào phần khách đã trả thừa của từng đơn vừa trả hàng
     let left = rnd(num(p.refund?.amount) ?? 0); let pay = null;
     if (left > 0) {
@@ -809,22 +823,23 @@ export function sales_return_total(p) {
       pay = doPayment(b, { kind: 'hoan_khach', date: asDate(p.date) || today(), fund_id: p.refund.fund_id, party_id: p.customer_id, amount, method: p.refund.method,
         note: 'Hoàn tiền trả hàng ' + slips[0].code, allocations });
     }
-    return { id: slips[0].id, code: slips.map((x) => x.code).join(', '), codes: slips.map((x) => x.code), refund_code: pay?.code ?? null,
+    return { id: slips[0].id, code: slips.map((x) => x.code).join(', '), codes: slips.map((x) => x.code), refund_code: pay?.code ?? null, supplier_codes,
       revenue: slips.reduce((t, x) => t + x.revenue, 0) };
   });
 }
 
 // Xóa phiếu trả hàng lập nhầm: như chưa từng trả. Hàng bỏ khỏi kho (và phiếu xuất hủy hàng lỗi đi kèm), số đã trả của hóa đơn giảm,
 // doanh thu / công nợ / điểm tích lũy trở lại như trước, phiếu chi hoàn tiền của phiếu này (nếu có) được hủy theo.
-// Phiếu thuộc một lần trả gộp nhiều hóa đơn thì xóa cả lần trả.
+// Phiếu thuộc một lần trả gộp nhiều hóa đơn thì xóa cả lần trả. Phiếu trả nhà cung cấp lập kèm được hủy theo.
 export function delete_sales_return(p) {
   const r = one(`select * from sales_returns where id = ?`, p.id);
   if (!r) fail('Không tìm thấy phiếu trả hàng');
   requirePerm(r.book_id, 'ban_hang');
   return once(p, r.book_id, 'delete_sales_return', () => {
     const group = r.group_id ? all(`select * from sales_returns where book_id = ? and group_id = ? order by code`, r.book_id, r.group_id) : [r];
+    const supplier_codes = cancelLinked(r.group_id || r.id, `Xóa phiếu khách trả hàng ${group.map((x) => x.code).join(', ')}`);
     const refunds = group.reduce((t, x) => t + dropSalesReturn(x, p.reason), 0);
-    return { ok: true, code: group.map((x) => x.code).join(', '), refunds };
+    return { ok: true, code: group.map((x) => x.code).join(', '), refunds, supplier_codes };
   });
 }
 

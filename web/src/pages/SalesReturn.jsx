@@ -6,6 +6,7 @@ import { useApp, useQ, useAction } from '../lib/store.jsx';
 import { money, qty as fq, dmy, dmyhm } from '../lib/format.js';
 import { moneyWords } from '../lib/docs/model.js';
 import { saveFile } from '../lib/excel.js';
+import { SupplierReturnPlan } from '../components/SupplierReturnPlan.jsx';
 import { Btn, ConfirmBtn, ErrorBox, Loading, Modal, Note, Table, useInline } from '../components/ui.jsx';
 
 const linesOf = (r) => (typeof r.lines === 'string' ? JSON.parse(r.lines || '[]') : r.lines || []).filter(Boolean)
@@ -39,6 +40,8 @@ export function SalesReturnDetail({ id, onClose }) {
   const inline = useInline();
   if (!r) return <Modal title="Phiếu trả hàng" onClose={onClose} size="lg">{error ? <ErrorBox error={error} /> : <Loading />}</Modal>;
   const ls = linesOf(r); const t = totals(r, ls);
+  const sups = (typeof r.supplier_returns === 'string' ? JSON.parse(r.supplier_returns || '[]') : r.supplier_returns) || [];
+  const canSup = !sups.length && can('nhap_hang') && ls.some((l) => l.restock);
   const src = r.src; const many = r.slips > 1;
   const openSrc = () => { onClose(); open('sale-invoice', { orderId: r.order_id, deliveryId: r.invoice_id || null }); };
   return (
@@ -47,7 +50,7 @@ export function SalesReturnDetail({ id, onClose }) {
         {inline && <Btn icon="return" onClick={() => open('sale-return', { id })}>Xem chi tiết phiếu trả</Btn>}
         {!many && <Btn icon="order" onClick={openSrc}>Mở hóa đơn {r.invoice_code || r.order_code}</Btn>}
         {can('ban_hang') && <ConfirmBtn icon="trash" busy={busy} onConfirm={async () => {
-          if (await run('delete_sales_return', { id }, `Đã xóa phiếu trả hàng ${r.code} — hàng trả đã bỏ khỏi kho, hóa đơn ${src} trở lại như trước khi trả`)) onClose();
+          if (await run('delete_sales_return', { id }, `Đã xóa phiếu trả hàng ${r.code} — hàng trả đã bỏ khỏi kho, hóa đơn ${src} trở lại như trước khi trả${sups.length ? `, đã hủy phiếu trả nhà cung cấp ${sups.map((s) => s.code).join(', ')}` : ''}`)) onClose();
         }}>{many ? `Xóa cả lần trả (${r.slips} phiếu)` : 'Xóa phiếu trả hàng'}</ConfirmBtn>}
         <span className="grow" />
         <Btn kind="primary" icon="print" onClick={() => open('sale-return-print', { id })}>In hóa đơn trả hàng</Btn>
@@ -59,6 +62,7 @@ export function SalesReturnDetail({ id, onClose }) {
         <label><span>Khách hàng</span><a href="#" onClick={(e) => { e.preventDefault(); open('party-detail', { type: 'kh', id: r.customer_id }); }}>{r.customer_name}{r.customer_code ? ` (${r.customer_code})` : ''}</a></label>
         {r.reason && <label><span>Lý do</span><b>{r.reason}</b></label>}
         {r.note && <label><span>Ghi chú</span><b>{r.note}</b></label>}
+        {sups.length > 0 && <label><span>Trả nhà cung cấp</span><span>{sups.map((s) => <div key={s.id}><a href="#" onClick={(e) => { e.preventDefault(); open('sret', { id: s.id }); }}>{s.code}</a> · {s.supplier_name}{s.value != null ? ` · ${money(s.value)}` : ''}</div>)}</span></label>}
       </div>
       <Table dense rows={ls} rowKey="key" empty="Phiếu không có dòng hàng" columns={[
         { key: 'sku', label: 'Mã hàng', render: (l) => l.sku },
@@ -75,6 +79,11 @@ export function SalesReturnDetail({ id, onClose }) {
           <span className="strong">Số tiền còn hoàn trả</span><span className="r strong">{money(t.net)}</span>
         </div>
       </div>
+      {canSup && <details className="stack">
+        <summary>Chưa trả nhà cung cấp — xem và lập phiếu trả theo giá nhập</summary>
+        <SupplierReturnPlan params={{ sales_return_id: id }} />
+        <div className="row gap"><ConfirmBtn icon="return" busy={busy} onConfirm={() => run('sales_return_to_supplier', { id }, (x) => `Đã lập phiếu trả nhà cung cấp ${x.codes.join(', ')}`)}>Lập phiếu trả nhà cung cấp</ConfirmBtn></div>
+      </details>}
     </Modal>
   );
 }

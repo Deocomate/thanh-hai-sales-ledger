@@ -110,6 +110,10 @@ export const BASE_SIZES = [11, 12, 13, 14];
 // Đầu trang (header) sửa riêng cho từng lần xuất: info[`hdr_<loại>_<trường>`] ghi đè thông tin đơn vị; "-" = bỏ dòng đó
 export const HEADER_FIELDS = [['name', 'Tên in đầu trang'], ['legal_name', 'Tên pháp lý'], ['address', 'Địa chỉ'], ['phone', 'Điện thoại'], ['email', 'Email'],
   ['website', 'Website'], ['tax_code', 'Mã số thuế'], ['bank_line', 'Số tài khoản'], ['representative', 'Người đại diện']];
+// Tài khoản nhận tiền in trên chứng từ (ô riêng ở "Thông tin trên chứng từ"): dòng "số - ngân hàng" và chủ tài khoản (trống = tên pháp lý của đơn vị)
+export const BANK_KEYS = ['bank_line', 'bank_owner'];
+export const splitBank = (line) => { const [no, ...bank] = String(line || '').split(' - '); return { no, bank: bank.join(' - ') }; };
+export const joinBank = (no, bank) => (no.trim() || bank.trim() ? (bank.trim() ? `${no} - ${bank}` : no) : '-');
 export const headerKey = (type, k) => `hdr_${type}_${k}`;
 // Đơn vị đứng tên: chọn riêng trên chứng từ (info) nếu có, không thì theo cài đặt của loại chứng từ; kèm phần đầu trang đã sửa
 // Phiếu yêu cầu xuất hóa đơn VAT: chỉ công ty mới xuất được hóa đơn, nên luôn do Công ty đứng tên (ưu tiên Công ty Thanh Hải)
@@ -124,7 +128,7 @@ export function profileFor(ds, type, info) {
   const p = co || ds.profiles.find((x) => x.id === (info?.[`profile_${type}`] || ds.types[type].profile)) || ds.profiles[0];
   if (!info) return p;
   const o = {};
-  for (const [k] of [...HEADER_FIELDS, ['logo']]) { const v = info[headerKey(type, k)]; if (v) o[k] = String(v).trim() === '-' ? '' : v; }
+  for (const [k] of [...HEADER_FIELDS, ['bank_owner'], ['logo']]) { const v = info[headerKey(type, k)]; if (v) o[k] = String(v).trim() === '-' ? '' : v; }
   return Object.keys(o).length ? { ...p, ...o } : p;
 }
 

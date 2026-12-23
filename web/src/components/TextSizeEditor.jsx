@@ -1,4 +1,4 @@
-// Chỉnh cỡ chữ từng phần của một chứng từ trước khi In / Tải PDF / Tải ảnh: bôi đen chữ rồi bấm A− / A+ hoặc chọn cỡ.
+// Sửa trực tiếp một chứng từ trước khi In / Tải PDF / Tải ảnh: gõ sửa nội dung như Word, bôi đen chữ rồi bấm A− / A+ hoặc chọn cỡ.
 // Chỉ đổi lần xuất này (không đổi mẫu in). Mỗi đoạn đã chỉnh được bọc <span data-fs style="font-size:…pt">, bộ dựng PDF đọc được.
 import React, { useEffect, useRef, useState } from 'react';
 import { TPL_CSS, FONT_CSS, contentWidthPx, withBaseSize } from '../lib/docs/templates.js';
@@ -40,7 +40,10 @@ function selectedTexts(range, root) {
 export function TextSizeEditor({ doc, value, onChange, onDone }) {
   const box = useRef(null); const saved = useRef(null);
   const [cur, setCur] = useState(null);
-  useEffect(() => { box.current.innerHTML = value ?? editableHtml(doc); }, []);
+  // Nạp lại khi chứng từ đổi nội dung (sửa ở cột bên trái lúc đang mở trình sửa)
+  useEffect(() => { box.current.innerHTML = value ?? editableHtml(doc); saved.current = null; }, [doc.html]);
+  // Dán chữ thường: không mang theo định dạng, ảnh của trang khác
+  const paste = (e) => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); };
   // Nhớ vùng chọn trong trang (bấm danh sách cỡ chữ làm mất vùng chọn) và cỡ chữ đang chọn
   useEffect(() => {
     const on = () => {
@@ -80,12 +83,13 @@ export function TextSizeEditor({ doc, value, onChange, onDone }) {
           <option value="">Cỡ chữ…</option>
           {[...new Set([...TEXT_SIZES, ...(cur ? [cur] : [])])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n} pt</option>)}
         </select>
-        <span className="muted small grow">Bôi đen phần chữ cần đổi, rồi bấm A− / A+ hoặc chọn cỡ.</span>
-        {value && <button type="button" className="link-btn small" onClick={reset}>Bỏ hết phần đã chỉnh</button>}
+        <span className="muted small grow">Bấm vào chữ để sửa; bôi đen rồi bấm A− / A+ để đổi cỡ. Chỉ cho lần in này.</span>
+        {value && <button type="button" className="link-btn small" onClick={reset}>Bỏ hết phần đã sửa</button>}
         <Btn small kind="primary" onClick={onDone}>Xong, xem bản in</Btn>
       </div>
       <div className="doc-scroll text-size-scroll">
-        <div ref={box} className="tpl text-size-page" style={{ width: contentWidthPx(doc), fontFamily: FONT_CSS[doc.font] || FONT_CSS.Tinos }} />
+        <div ref={box} className="tpl text-size-page" contentEditable suppressContentEditableWarning spellCheck={false} role="textbox" aria-multiline="true" aria-label="Nội dung bản in"
+          onInput={() => onChange(box.current.innerHTML)} onPaste={paste} onDrop={(e) => e.preventDefault()} style={{ width: contentWidthPx(doc), fontFamily: FONT_CSS[doc.font] || FONT_CSS.Tinos }} />
       </div>
     </div>
   );

@@ -613,6 +613,13 @@ const FILE_PREFIX = { hoa_don: 'hoa-don', don_dat_hang: 'don-dat-hang', don_dat_
   de_nghi_tam_ung: 'de-nghi-tam-ung', de_nghi_tt: 'de-nghi-thanh-toan', doi_chieu_sl: 'doi-chieu-so-luong', doi_chieu_tt: 'doi-chieu-cong-no', bao_gia: 'bao-gia',
   yeu_cau_vat: 'yeu-cau-xuat-hoa-don', cn_xuat_xuong: 'chung-nhan-xuat-xuong', phieu_dong_hang: 'phieu-dong-hang' };
 // Dựng chứng từ theo mẫu: { html, font, paper, orient, margin, filename, title, code, tplId }
+// Mẫu có in số tài khoản / chủ tài khoản của đơn vị hay không (để hiện ô sửa ở hộp in)
+export function bankInTemplate(ds, type, tplId) {
+  const html = pickTemplate(ds, type, tplId).html;
+  return { bank: type === 'don_dat_hang_cn' || /\{(So_TK|So_Tai_Khoan|Ngan_Hang)_Don_Vi\}/.test(html), owner: OWNER_RE.test(html) };
+}
+// Mẫu ghi "Chủ tài khoản: {Ten_Phap_Ly}": chứng từ sửa riêng chủ tài khoản thì chỉ thay ở dòng này, không đổi tên đơn vị ở chỗ khác
+const OWNER_RE = /(Chủ tài khoản:(?:\s|&nbsp;|<[^>]*>)*)\{Ten_Phap_Ly(?:_In_Hoa)?\}/;
 export function buildPrintDoc(type, data, ds, info, tplId) {
   data = quoteForPrint(data, info);
   const tpl = pickTemplate(ds, type, tplId);
@@ -622,6 +629,6 @@ export function buildPrintDoc(type, data, ds, info, tplId) {
   const thu = data.kind === 'payment' && data.p.direction !== 'chi';
   const title = type === 'phieu_thu' ? (thu ? 'Phiếu thu' : 'Phiếu chi') : DOC_TYPES[type].label;
   const prefix = type === 'phieu_thu' ? (thu ? 'phieu-thu' : 'phieu-chi') : FILE_PREFIX[type];
-  return { html: fitTables(renderTemplate(tpl.html, vals), contentWidthPx(tpl)), font: ds.font || 'Tinos', base: baseFor(ds, tpl), paper: tpl.paper || 'A4', orient: tpl.orient || 'portrait', margin: marginOf(tpl),
+  return { html: fitTables(renderTemplate(vals.v.Chu_Tai_Khoan === vals.v.Ten_Phap_Ly ? tpl.html : tpl.html.replace(OWNER_RE, '$1{Chu_Tai_Khoan}'), vals), contentWidthPx(tpl)), font: ds.font || 'Tinos', base: baseFor(ds, tpl), paper: tpl.paper || 'A4', orient: tpl.orient || 'portrait', margin: marginOf(tpl),
     filename: `${prefix}_${code.replace(/[\/:*?"<>|]+/g, '-')}.pdf`, title, code, tplId: tpl.id, type, due: vals.due };
 }

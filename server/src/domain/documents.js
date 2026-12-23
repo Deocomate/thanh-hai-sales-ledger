@@ -25,7 +25,7 @@ const FIELDS = ['recv_name', 'recv_phone', 'recv_address', 'driver_name', 'drive
 const SIGNS_KEY = /^signs_[a-z_]{2,30}$/;
 // Quy cách đóng gói sửa tay từng dòng hàng trên hộp in: pack_<mã dòng đơn>
 const PACK_KEY = /^pack_[A-Za-z0-9-]{1,64}$/;
-const HEADER_KEY = /^hdr_[a-z_]{2,30}_(name|legal_name|address|phone|email|website|tax_code|bank_line|representative|logo)$/;
+const HEADER_KEY = /^hdr_[a-z_]{2,30}_(name|legal_name|address|phone|email|website|tax_code|bank_line|bank_owner|representative|logo)$/;
 
 function cleanSigns(v) {
   if (v == null || v === '') return null;

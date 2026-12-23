@@ -21,7 +21,7 @@ export const TOKEN_GROUPS = [
     T('Ten_Don_Vi', 'Tên đơn vị', 'Tên in đầu trang (in hoa)'), T('Ten_Phap_Ly', 'Tên pháp lý', 'Tên dùng trong nội dung, ví dụ "Hộ kinh doanh Gốm sứ Mai Hiếu"'),
     T('Ten_Phap_Ly_In_Hoa', 'Tên pháp lý in hoa'), T('Dia_Chi_Don_Vi', 'Địa chỉ đơn vị'), T('Dien_Thoai_Don_Vi', 'Điện thoại đơn vị'),
     T('Email_Don_Vi', 'Email đơn vị'), T('Website_Don_Vi', 'Website đơn vị'), T('Lien_He_Don_Vi', 'Liên hệ gọn', '"ĐT: … - Email: …" trên một dòng'),
-    T('Ma_So_Thue_Don_Vi', 'Mã số thuế đơn vị'), T('So_Tai_Khoan_Don_Vi', 'Số tài khoản', 'Dòng số tài khoản ngân hàng của đơn vị'), T('So_TK_Don_Vi', 'Chỉ số tài khoản', 'Phần số trước dấu " - "'), T('Ngan_Hang_Don_Vi', 'Tên ngân hàng', 'Phần sau dấu " - " của dòng số tài khoản'),
+    T('Ma_So_Thue_Don_Vi', 'Mã số thuế đơn vị'), T('So_Tai_Khoan_Don_Vi', 'Số tài khoản', 'Dòng số tài khoản ngân hàng của đơn vị'), T('So_TK_Don_Vi', 'Chỉ số tài khoản', 'Phần số trước dấu " - "'), T('Ngan_Hang_Don_Vi', 'Tên ngân hàng', 'Phần sau dấu " - " của dòng số tài khoản'), T('Chu_Tai_Khoan', 'Chủ tài khoản', 'Tên chủ tài khoản nhận tiền (mặc định là tên pháp lý, sửa riêng được ở hộp in)'),
     T('Nguoi_Dai_Dien', 'Người đại diện'), T('Chuc_Danh_Dai_Dien', 'Chức danh người đại diện'), T('Chuc_Danh_Dai_Dien_In_Hoa', 'Chức danh đại diện in hoa'),
     T('Ma_Don_Vi_Ngan', 'Ký hiệu đơn vị', 'TH hoặc HKD — dùng trong số đối chiếu'),
     T('Ten_Viet_Tat', 'Tên viết tắt', 'Tên viết tắt của đơn vị, vd. "CÔNG TY TNHH SX&TM THANH HẢI" (trống thì dùng tên pháp lý in hoa)'),
@@ -184,7 +184,8 @@ export function tokenValues(type, data, ds, info, sep = ',') {
   Object.assign(v, {
     Logo_Don_Vi: prof.logo && /^data:image\//.test(prof.logo) ? { h: `<img src="${prof.logo}" style="width:128px">` } : '',
     Ten_Don_Vi: prof.name || '', Ten_Phap_Ly: legal, Ten_Phap_Ly_In_Hoa: upper(legal), Dia_Chi_Don_Vi: prof.address || '', Dien_Thoai_Don_Vi: prof.phone || '',
-    Email_Don_Vi: prof.email || '', Website_Don_Vi: prof.website || '', Ma_So_Thue_Don_Vi: prof.tax_code || '', So_Tai_Khoan_Don_Vi: prof.bank_line || '',
+    Email_Don_Vi: prof.email || '', Website_Don_Vi: prof.website || '', Ma_So_Thue_Don_Vi: prof.tax_code || '', So_Tai_Khoan_Don_Vi: String(prof.bank_line || '').replace(/^\s*-\s*/, ''),
+    Chu_Tai_Khoan: prof.bank_owner ?? legal,
     // Dòng số tài khoản "1027833793 - Ngân hàng …": tách số tài khoản và tên ngân hàng
     So_TK_Don_Vi: String(prof.bank_line || '').split(' - ')[0].trim(), Ngan_Hang_Don_Vi: String(prof.bank_line || '').split(' - ').slice(1).join(' - ').trim(),
     Lien_He_Don_Vi: [prof.phone && `ĐT: ${prof.phone}`, prof.email && `Email: ${prof.email}`].filter(Boolean).join(' - '),
@@ -320,7 +321,7 @@ export function tokenValues(type, data, ds, info, sep = ',') {
   // Đơn đặt hàng cá nhân: vận chuyển / đặt cọc bằng 0 thì ẩn dòng; mục II: địa chỉ nhận hàng (mặc định địa chỉ khách), điều khoản sửa được, số tài khoản bên B
   if (type === 'don_dat_hang_cn') {
     const P12 = 'font-size:12pt; line-height:1.4'; const addr = String(info.recv_address || c.address || o.customer_address || '').trim();
-    const bank = String(prof.bank_line || '').trim();
+    const bank = String(prof.bank_line || '').replace(/^\s*-\s*/, '').trim();
     Object.assign(v, { Phi_Van_Chuyen: ship > 0 ? N(ship) : '', Da_Thanh_Toan: paid > 0 ? N(paid) : '',
       Dieu_Khoan_Giao_Nhan: ddhTerms([`- Địa chỉ nhận hàng: ${addr}`, ...cnTerms(info).rest.split('\n'), cnTimeLine(cnTerms(info).days)], P12),
       Dieu_Khoan_Thanh_Toan: ddhTerms([...String(info.cn_thanh_toan ?? DDH_CN_THANH_TOAN).split('\n'), bank ? `- Số tài khoản: ${bank}` : ''], P12) });

@@ -5,9 +5,9 @@ import { packView } from '../lib/book-profile.js';
 import { dmy, money } from '../lib/format.js';
 import { saveFile } from '../lib/excel.js';
 import { Btn, Loading, ErrorBox, Note, Modal, Field, Input, TextArea, Select, DateInput, NumInput, Check, Section, Tabs, ConfirmBtn } from '../components/ui.jsx';
-import { DOC_TYPES, DEFAULT_TEXTS, docSettings, loadDocData, defaults, currentInfo, editableFields, infoRef, profileFor, profileFromBook, COMPANY_ONLY, companyProfile, PER_DELIVERY, RECONCILE, isCompany, OFFSET_KEY, pendingOffset, offsetDate, progressRound, HEADER_FIELDS, headerKey, BASE_SIZES, DEFAULT_BASE } from '../lib/docs/model.js';
+import { DOC_TYPES, DEFAULT_TEXTS, docSettings, loadDocData, defaults, currentInfo, editableFields, infoRef, profileFor, profileFromBook, COMPANY_ONLY, companyProfile, PER_DELIVERY, RECONCILE, isCompany, OFFSET_KEY, pendingOffset, offsetDate, progressRound, HEADER_FIELDS, BANK_KEYS, splitBank, joinBank, headerKey, BASE_SIZES, DEFAULT_BASE } from '../lib/docs/model.js';
 import { VatReminder, VatReminderPopup } from '../components/VatReminder.jsx';
-import { buildPrintDoc, templatesFor, PAPERS, applyExportOpts, EXPORT_SCALES, pageSize } from '../lib/docs/templates.js';
+import { buildPrintDoc, bankInTemplate, templatesFor, PAPERS, applyExportOpts, EXPORT_SCALES, pageSize } from '../lib/docs/templates.js';
 import { openTemplateEditor } from '../lib/docs/editor-link.js';
 import { colKey } from '../lib/docs/col-fit.js';
 import { sampleData } from '../lib/docs/tokens.js';
@@ -389,18 +389,38 @@ function ReconcilePack({ src, dels, ds, beforeExport, xopts, request }) {
 // ---------- Đầu trang (header) sửa riêng cho chứng từ này ----------
 // Mỗi lần xuất có thể cần đầu trang khác (địa chỉ chi nhánh, SĐT người phụ trách…): sửa ở đây, lưu theo chứng từ, không đổi cài đặt đơn vị.
 function HeaderEditor({ type, prof, info, setEdit }) {
-  const keys = [...HEADER_FIELDS.map(([k]) => k), 'logo'];
+  // Số tài khoản có ô riêng ở "Thông tin trên chứng từ" (BankFields)
+  const list = HEADER_FIELDS.filter(([k]) => !BANK_KEYS.includes(k));
+  const keys = [...list.map(([k]) => k), 'logo'];
   const changed = keys.filter((k) => info[headerKey(type, k)]).length;
   const set = (k, v) => setEdit((s) => ({ ...s, [headerKey(type, k)]: v }));
   return (
     <SideGroup title="Đầu trang (header)" badge={changed ? `đã sửa ${changed}` : null}>
         <div className="muted small">Chỉ đổi đầu trang của chứng từ này. Để trống = theo đơn vị phát hành; gõ dấu "-" để bỏ dòng đó.</div>
-        {HEADER_FIELDS.map(([k, label]) => (
+        {list.map(([k, label]) => (
           <Field key={k} label={label}><Input value={info[headerKey(type, k)] || ''} placeholder={prof[k] || '(trống)'} onChange={(v) => set(k, k === 'name' ? v.toUpperCase() : v)} maxLength={500} /></Field>
         ))}
         {prof.logo && <Check checked={info[headerKey(type, 'logo')] === '-'} onChange={(v) => set('logo', v ? '-' : '')}>Không in logo</Check>}
         {changed > 0 && <button className="link-btn small" onClick={() => setEdit((s) => ({ ...s, ...Object.fromEntries(keys.map((k) => [headerKey(type, k), ''])) }))}>Dùng lại đầu trang theo đơn vị phát hành</button>}
     </SideGroup>
+  );
+}
+
+// Tài khoản nhận tiền in trên chứng từ này: sửa riêng, lưu theo chứng từ, không đổi cài đặt đơn vị. prof: đơn vị khi chưa sửa
+function BankFields({ type, prof, info, setEdit, owner }) {
+  const kLine = headerKey(type, 'bank_line'); const kOwner = headerKey(type, 'bank_owner');
+  const raw = info[kLine] || prof.bank_line || ''; const cur = String(raw).trim() === '-' ? { no: '', bank: '' } : splitBank(raw);
+  const legal = prof.legal_name || prof.name || ''; const who = info[kOwner] || legal;
+  const set = (k, v, base) => setEdit((s) => ({ ...s, [k]: v === base ? '' : v }));
+  const line = (no, bank) => set(kLine, joinBank(no, bank), prof.bank_line || '');
+  const changed = BANK_KEYS.some((k) => info[headerKey(type, k)]);
+  return (
+    <>
+      <Field label="Số tài khoản nhận tiền"><Input value={cur.no} onChange={(v) => line(v, cur.bank)} maxLength={100} placeholder="(không in)" /></Field>
+      <Field label="Ngân hàng"><Input value={cur.bank} onChange={(v) => line(cur.no, v)} maxLength={300} placeholder="(không in)" /></Field>
+      {owner && <Field label="Chủ tài khoản"><Input value={who === '-' ? '' : who} onChange={(v) => set(kOwner, v || '-', legal)} maxLength={300} placeholder="(không in)" /></Field>}
+      {changed && <div className="small">Đang dùng tài khoản riêng cho chứng từ này. <button type="button" className="link-btn small" onClick={() => setEdit((s) => ({ ...s, [kLine]: '', [kOwner]: '' }))}>Dùng lại tài khoản của đơn vị</button></div>}
+    </>
   );
 }
 
@@ -578,13 +598,16 @@ export function DocDialog({ kind, id, keys, type: type0, pay, page, onClose }) {
   useEffect(() => {
     if (!custom || !doc || doc.error || custom.from === doc.html) return;
     setCustom(null); setEditText(false);
-    if (custom.html) toast('Chứng từ vừa thay đổi nên phần chỉnh cỡ chữ đã được bỏ — chỉnh lại nếu cần');
+    if (custom.html) toast('Chứng từ vừa thay đổi nên phần sửa trực tiếp trên bản in đã được bỏ — sửa lại nếu cần');
   }, [doc]);
   const shownDoc = useMemo(() => (customOn ? withCustomText(doc, custom.html) : doc), [doc, custom, customOn]);
   // Tệp tải / in / ảnh: kèm chữ ký đã đặt
   const outDoc = useMemo(() => (shownDoc && !shownDoc.error && signs.length ? { ...shownDoc, signs: signs.map((s) => ({ img: s.img, page: s.p, x: s.x, y: s.y, w: s.w })) } : shownDoc),
     [shownDoc, JSON.stringify(placed), sigLib]);
   const tpls = templatesFor(ds, type);
+  // Đơn vị đứng tên khi chưa sửa riêng gì cho chứng từ này
+  const baseProf = info ? profileFor(ds, type, { ...info, ...Object.fromEntries([...HEADER_FIELDS.map(([k]) => k), 'bank_owner', 'logo'].map((k) => [headerKey(type, k), ''])) }) : null;
+  const bankUse = bankInTemplate(ds, type, tplPick[type]);
   // Bảng gộp nhiều hóa đơn: ngày đối chiếu chỉ dùng cho lần xuất này (mặc định hôm nay), không lưu vào hồ sơ khách
   const localOnly = (k) => data?.kind === 'invoices' && k.startsWith('date_');
   // Tiền cọc cấn trừ không lưu vào thông tin chứng từ: chỉ bấm "Lưu thông tin" mới ghi thành khoản cấn trừ của đơn
@@ -692,10 +715,11 @@ export function DocDialog({ kind, id, keys, type: type0, pay, page, onClose }) {
               )}
               {ds.profiles.length > 1 && !(COMPANY_ONLY.includes(type) && companyProfile(ds)) && (
                 <Field label="Đơn vị đứng tên">
-                  <Select value={profileFor(ds, type, info).id} onChange={(v) => setEdit((s) => ({ ...s, [`profile_${type}`]: v }))}
+                  <Select value={profileFor(ds, type, info).id} onChange={(v) => setEdit((s) => ({ ...s, [`profile_${type}`]: v, ...Object.fromEntries(BANK_KEYS.filter((k) => info[headerKey(type, k)]).map((k) => [headerKey(type, k), ''])) }))}
                     options={ds.profiles.map((p) => ({ value: p.id, label: p.legal_name || p.name }))} />
                 </Field>
               )}
+              {bankUse.bank && <BankFields type={type} prof={baseProf} info={info} setEdit={setEdit} owner={bankUse.owner} />}
               {fields.map((f) => {
                 const v = info[f.key];
                 const set = (x) => setEdit((s) => ({ ...s, [f.key]: x }));
@@ -730,13 +754,13 @@ export function DocDialog({ kind, id, keys, type: type0, pay, page, onClose }) {
             {ready && <SideGroup title="Chữ ký" badge={signs.length ? `${signs.length} đã đặt` : null} open={signs.length > 0}>
               <SignatureLibrary onAdd={(id) => addSign(id, 1)} placedCount={signs.length} onClear={() => setPlaced([])} />
             </SideGroup>}
-            {ready && <HeaderEditor type={type} prof={profileFor(ds, type, { ...info, ...Object.fromEntries(HEADER_FIELDS.map(([k]) => [headerKey(type, k), ''])), [headerKey(type, 'logo')]: '' })} info={info} setEdit={setEdit} />}
+            {ready && <HeaderEditor type={type} prof={baseProf} info={info} setEdit={setEdit} />}
           </div>
           <div className="doc-main">{doc && !doc.error ? (editText
             ? <TextSizeEditor key={`${type}:${srcKey}`} doc={doc} value={customOn ? custom.html : null} onChange={(html) => setCustom(html ? { from: doc.html, html } : null)} onDone={() => setEditText(false)} />
             : <DocPreview doc={shownDoc} opts={customOn ? null : opts} setOpt={customOn ? null : setOpt} signs={signs} onSign={changeSign} onDropSign={addSign} extra={<span className="row gap-s">
-              {customOn && <span className="small accent">Đã chỉnh cỡ chữ riêng · <button type="button" className="link-btn small" onClick={() => setCustom(null)}>Bỏ</button></span>}
-              <Btn small icon="edit" onClick={() => setEditText(true)} title="Bôi đen phần chữ rồi phóng to / thu nhỏ riêng phần đó (chỉ cho lần xuất này)">Cỡ chữ từng phần</Btn></span>} />)
+              {customOn && <span className="small accent">Đã sửa trên bản in · <button type="button" className="link-btn small" onClick={() => setCustom(null)}>Bỏ</button></span>}
+              <Btn small icon="edit" onClick={() => setEditText(true)} title="Gõ sửa chữ ngay trên bản in, hoặc bôi đen để đổi cỡ chữ (chỉ cho lần xuất này)">Sửa chữ trên bản in</Btn></span>} />)
             : !doc?.error && <Loading />}</div>
         </div>
       )}

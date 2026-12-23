@@ -339,6 +339,7 @@ from t2 join v_sales_orders so on so.id = t2.order_id left join customers c on c
 
 create view v_delivery_lines as
 select x.id, x.book_id, x.delivery_id, d.code as delivery_code, d.delivery_date, d.order_id, x.order_line_id,
+  o.customer_id, o.status as order_status, case when o.kind = 'dat_hang' then d.code else o.code end as invoice_code,
   x.product_id, p.sku, p.name as product_name, p.unit, x.qty, x.returned_qty, x.qty - x.returned_qty as returnable_qty,
   x.unit_price_net, x.revenue,
   -- Đơn giá trên hóa đơn bán (sau chiết khấu dòng, chưa chia giảm giá cả đơn): giá tính tiền khi khách trả hàng
@@ -346,18 +347,21 @@ select x.id, x.book_id, x.delivery_id, d.code as delivery_code, d.delivery_date,
   case when can_cost(x.book_id) then x.cogs end as cogs,
   sl.unit_price, sl.discount_pct, sl.unit_conv, sl.unit_name, sl.note as line_note, sl.pack_note
 from delivery_lines x join deliveries d on d.id = x.delivery_id join products p on p.id = x.product_id
-join sales_order_lines sl on sl.id = x.order_line_id;
+join sales_order_lines sl on sl.id = x.order_line_id join sales_orders o on o.id = d.order_id;
 
 create view v_sales_returns as
 select r.id, r.book_id, r.code, r.order_id, o.code as order_code, o.kind as order_kind, o.customer_id, c.name as customer_name, c.code as customer_code,
-  c.phone as customer_phone, c.address as customer_address, r.return_date, r.reason, r.note, r.fee,
+  c.phone as customer_phone, c.address as customer_address, r.return_date, r.reason, r.note, r.fee, r.group_id,
   r.created_at, coalesce(x.revenue, 0) as revenue,
   case when can_cost(r.book_id) then x.cogs end as cogs, x.lines,
   -- Hóa đơn bị trả: đơn đặt hàng thì là hóa đơn HD lập khi giao (phiếu giao), đơn bán ngay thì chính mã đơn
   case when o.kind = 'dat_hang' then (select d.code from sales_return_lines l join delivery_lines dl on dl.id = l.delivery_line_id
     join deliveries d on d.id = dl.delivery_id where l.return_id = r.id order by d.delivery_date desc limit 1) end as invoice_code,
   case when o.kind = 'dat_hang' then (select d.id from sales_return_lines l join delivery_lines dl on dl.id = l.delivery_line_id
-    join deliveries d on d.id = dl.delivery_id where l.return_id = r.id order by d.delivery_date desc limit 1) end as invoice_id
+    join deliveries d on d.id = dl.delivery_id where l.return_id = r.id order by d.delivery_date desc limit 1) end as invoice_id,
+  -- Mọi hóa đơn có hàng trong phiếu trả (một đơn đặt hàng có thể giao nhiều hóa đơn)
+  case when o.kind = 'dat_hang' then (select group_concat(code, ', ') from (select distinct d.code from sales_return_lines l
+    join delivery_lines dl on dl.id = l.delivery_line_id join deliveries d on d.id = dl.delivery_id where l.return_id = r.id order by d.code)) else o.code end as invoice_codes
 from sales_returns r join sales_orders o on o.id = r.order_id left join customers c on c.id = o.customer_id
 left join (select l.return_id, sum(l.revenue) as revenue, sum(l.cogs) as cogs,
    json_group_array(json_object('sku', p.sku, 'name', p.name, 'unit', p.unit, 'qty', l.qty, 'revenue', l.revenue, 'fee', l.fee,

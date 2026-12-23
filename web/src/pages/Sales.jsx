@@ -26,6 +26,7 @@ import { OrderDocMenu, OrderDocLauncher } from '../components/DocMenu.jsx';
 import { SaleDetail, PurchaseFromInvoice } from './OrderInvoice.jsx';
 import { PAY_TERMS, payTermLabel } from '../lib/pay-term.js';
 import { OrderLedger } from './OrderLedger.jsx';
+import { groupTaken, allocReturn } from '../lib/return-alloc.js';
 
 // ===================== DANH SÁCH ĐƠN BÁN =====================
 // Như KiotViet: Hóa đơn gồm hóa đơn bán ngay và các hóa đơn lập khi xử lý đơn đặt hàng (mỗi đợt giao một hóa đơn HD…);
@@ -737,36 +738,87 @@ export function DeliverDialog({ order, onClose }) {
 }
 
 // ===================== TRẢ HÀNG =====================
-// deliveryId: mở từ một hóa đơn HD thì chỉ hiện hàng của hóa đơn đó
-export function ReturnDialog({ order, deliveryId, invoiceCode, onClose }) {
-  const { can } = useApp();
-  const dl = useQ('delivery_lines', deliveryId ? [['delivery_id', 'eq', deliveryId]] : [['order_id', 'eq', order.id]], 'delivery_date');
+// Hai cách trả: "Theo hóa đơn này" (deliveryId: mở từ một hóa đơn HD thì chỉ hiện hàng của hóa đơn đó), hoặc "Theo tổng số khách đã lấy":
+// gộp mọi đợt khách đã lấy, nhập một số trả, phần mềm chia về từng hóa đơn. Mở từ hồ sơ khách (customer) thì chỉ có cách thứ hai.
+export function ReturnDialog({ order, deliveryId, invoiceCode, customer, onClose }) {
+  const { can, settings } = useApp();
+  const cid = customer?.id || order?.customer_id; const cname = customer?.name || order?.customer_name;
+  const [mode, setMode] = useState(order ? 'don' : 'tong');
+  const total = mode === 'tong';
+  const cq = useQ('customers', [['id', 'eq', cid]], undefined, undefined, !!cid);
+  const allowTotal = !!cid && !!cq.data?.[0] && cq.data[0].code !== 'KL';   // khách lẻ dùng chung một mã: không gộp được
+  const one = useQ('delivery_lines', deliveryId ? [['delivery_id', 'eq', deliveryId]] : [['order_id', 'eq', order?.id]], 'delivery_date', undefined, !!order);
+  const every = useQ('delivery_lines', [['customer_id', 'eq', cid]], 'delivery_date desc', 10000, total);
+  const oq = useQ('sales_orders', [['customer_id', 'eq', cid]], 'created_at desc', 10000, total);
+  const dl = total ? every : one;
   const funds = useFunds(can('thu_chi'));
   const { run, busy } = useAction();
-  const [q, setQ] = useState({}); const [rs, setRs] = useState({});
+  const [q, setQ] = useState({}); const [rs, setRs] = useState({}); const [search, setSearch] = useState('');
   const [date, setDate] = useState(todayVN()); const [reason, setReason] = useState('');
   const [refund, setRefund] = useState(null); const [fund, setFund] = useState(''); const [fee, setFee] = useState(null);
   useEffect(() => { if (!fund && funds.data?.length) setFund(funds.data[0].id); }, [funds.data]);
-  // Tiền hàng trả theo đơn giá trên hóa đơn bán; phí trả hàng nhập theo % trên tổng tiền hàng trả
-  const goods = (dl.data || []).reduce((s, l) => s + Math.round((Number(q[l.id]) || 0) * l.invoice_price), 0);
-  const feeAmt = Math.round(goods * (Number(fee) || 0) / 100);
+  const switchMode = (m) => { setMode(m); setQ({}); setRs({}); };
+  const groups = useMemo(() => (total ? groupTaken(every.data, { date, limitDays: settings.return_limit ? Number(settings.return_limit_days) || 0 : 0,
+    firstDelivery: deliveryId, firstOrder: order?.id }).map((g) => ({ ...g, ...allocReturn(g.lots, q[g.id]) })) : []), [total, every.data, date, q, settings.return_limit, settings.return_limit_days]);
+  const over = groups.filter((g) => g.left > 0);
+  // Các dòng giao sẽ ghi trả
+  const picked = total ? groups.flatMap((g) => g.parts.map((x) => ({ ...x, restock: rs[g.id] !== false })))
+    : (dl.data || []).filter((l) => Number(q[l.id]) > 0).map((l) => ({ line: l, qty: Number(q[l.id]), restock: rs[l.id] !== false }));
+  // Tiền hàng trả theo đơn giá trên hóa đơn bán; phí trả hàng nhập theo % trên tổng tiền hàng trả (mỗi đơn một phiếu, làm tròn theo từng phiếu)
+  const byOrder = {};
+  for (const x of picked) byOrder[x.line.order_id] = (byOrder[x.line.order_id] || 0) + Math.round(x.qty * x.line.invoice_price);
+  const feeOf = (g) => Math.round(g * (Number(fee) || 0) / 100);
+  const goods = Object.values(byOrder).reduce((s, g) => s + g, 0);
+  const feeAmt = Object.values(byOrder).reduce((s, g) => s + feeOf(g), 0);
   const value = Math.max(goods - feeAmt, 0);
-  const canRefund = Math.max(0, Math.min(Math.round(value), Math.round(order.paid_net - (order.delivered_value - value))));
+  // Phần khách đã trả thừa của các đơn có hàng trả; trả theo tổng thì bớt phần khách còn nợ ở các đơn khác
+  const spare = (total ? oq.data || [] : [order]).reduce((s, o) => {
+    const v = byOrder[o.id] ? byOrder[o.id] - feeOf(byOrder[o.id]) : 0;
+    const left = Math.round(o.paid_net - (o.delivered_value - v));
+    return s + (v > 0 ? Math.min(v, left) : total ? Math.min(0, left) : 0);
+  }, 0);
+  const canRefund = Math.max(0, spare);
   useEffect(() => { setRefund(canRefund || null); }, [canRefund]);
+  const slips = Object.keys(byOrder).length;
+  const save = async () => {
+    const body = { date, reason, fee_pct: Number(fee) || 0, lines: picked.map((x) => ({ delivery_line_id: x.line.id, qty: x.qty, restock: x.restock })), refund: refund > 0 ? { amount: refund, fund_id: fund } : null };
+    const r = await run(total ? 'sales_return_total' : 'sales_return', { ...body, ...(total ? { customer_id: cid } : { order_id: order.id }) },
+      (x) => `Đã lập phiếu trả ${x.code}${x.refund_code ? ' · hoàn tiền ' + x.refund_code : ''}`);
+    if (r) onClose();
+  };
+  const restockCol = { key: 's', label: 'Nhập lại kho?', render: (l) => <Check checked={rs[l.id] !== false} onChange={(v) => setRs((s) => ({ ...s, [l.id]: v }))}>{rs[l.id] === false ? 'Hàng lỗi – ghi hao hụt' : 'Nhập lại để bán'}</Check> };
+  const qtyInput = (l, max) => <NumInput money={false} stepper min={0} max={max} value={q[l.id]} onChange={(v) => setQ((s) => ({ ...s, [l.id]: v }))} style={{ maxWidth: 150, marginLeft: 'auto' }} aria-label={`Số trả ${l.sku}`} />;
+  const shown = groups.filter((g) => (g.can > 0 || g.left > 0) && match(`${g.sku} ${g.product_name}`, search));
   return (
-    <Modal title={invoiceCode ? `Trả hàng – hóa đơn ${invoiceCode}` : `Trả hàng – đơn ${order.code}`} subtitle={invoiceCode ? `${order.customer_name} · đơn ${order.code}` : order.customer_name} onClose={onClose} size="lg"
-      footer={<><Btn onClick={onClose}>Thôi</Btn><Btn kind="primary" busy={busy} onClick={async () => {
-        const r = await run('sales_return', { order_id: order.id, date, reason, fee_pct: Number(fee) || 0, lines: Object.entries(q).filter(([, v]) => Number(v) > 0).map(([k, v]) => ({ delivery_line_id: k, qty: Number(v), restock: rs[k] !== false })),
-          refund: refund > 0 ? { amount: refund, fund_id: fund } : null }, (x) => `Đã lập phiếu trả ${x.code}${x.refund_code ? ' · hoàn tiền ' + x.refund_code : ''}`);
-        if (r) onClose();
-      }}>Ghi nhận trả hàng</Btn></>}>
-      <Note>Một phiếu trả xử lý cùng lúc: nhận hàng về kho (theo đúng giá vốn lúc giao), giảm doanh thu và giá vốn, giảm công nợ của khách, và hoàn tiền nếu khách đã trả.</Note>
-      {!dl.data ? <Loading /> : (
+    <Modal title={total ? `Trả hàng – ${cname}` : invoiceCode ? `Trả hàng – hóa đơn ${invoiceCode}` : `Trả hàng – đơn ${order.code}`}
+      subtitle={total ? 'Theo tổng số khách đã lấy' : invoiceCode ? `${cname} · đơn ${order.code}` : cname} onClose={onClose} size="lg"
+      footer={<><Btn onClick={onClose}>Thôi</Btn><Btn kind="primary" busy={busy} disabled={over.length > 0 || (total && !oq.data)} onClick={save}>Ghi nhận trả hàng</Btn></>}>
+      {order && allowTotal && <div className="seg" role="group" aria-label="Cách trả hàng" style={{ alignSelf: 'flex-start' }}>
+        <button type="button" className={total ? '' : 'on'} onClick={() => total && switchMode('don')}>Theo hóa đơn này</button>
+        <button type="button" className={total ? 'on' : ''} onClick={() => !total && switchMode('tong')}>Theo tổng số khách đã lấy</button>
+      </div>}
+      <Note>{total ? `Gộp mọi đợt khách đã lấy: chỉ cần nhập tổng số trả của từng mặt hàng. Phần mềm tự trừ vào từng hóa đơn (${order ? 'hóa đơn đang mở trước, rồi đến đợt lấy gần nhất' : 'đợt lấy gần nhất trước'}), theo đúng đơn giá của hóa đơn đó.`
+        : 'Một phiếu trả xử lý cùng lúc: nhận hàng về kho (theo đúng giá vốn lúc giao), giảm doanh thu và giá vốn, giảm công nợ của khách, và hoàn tiền nếu khách đã trả.'}</Note>
+      <ErrorBox error={dl.error || (total && oq.error)} />
+      {!dl.data ? !dl.error && <Loading /> : total ? <>
+        {groups.length > 6 && <Search value={search} onChange={setSearch} placeholder="Tìm mã hàng, tên hàng…" />}
+        <Table dense rows={shown} empty="Không còn hàng nào có thể trả" columns={[
+          { key: 'p', label: 'Hàng khách đã lấy', render: (g) => <><div className="cell-main">{g.sku} · {g.product_name}</div>
+            {g.left > 0 ? <div className="cell-sub bad">Vượt {fq(g.left)} so với số còn trả được</div>
+              : g.parts.length ? <div className="cell-sub">Trừ vào: {g.parts.map((x) => `${x.line.invoice_code} (${fq(x.qty)} × ${money(x.line.invoice_price)})`).join(' · ')}</div> : null}</> },
+          { key: 't', label: 'Tổng đã lấy', align: 'right', render: (g) => <>{fq(g.taken)} {g.unit}<div className="cell-sub">{g.times} đợt</div></> },
+          { key: 'd', label: 'Đã trả', align: 'right', render: (g) => (g.returned > 0 ? fq(g.returned) : '') },
+          { key: 'r', label: 'Có thể trả', align: 'right', render: (g) => <b>{fq(g.can)}</b> },
+          { key: 'q', label: 'Số trả', align: 'right', render: (g) => qtyInput(g, g.can) },
+          restockCol,
+        ]} />
+        {slips > 1 && <div className="muted small">Hàng trả thuộc {slips} đơn nên sổ ghi {slips} phiếu trả để công nợ từng đơn đúng; khi in vẫn ra một tờ hóa đơn trả hàng chung.</div>}
+      </> : (
         <Table dense rows={dl.data.filter((l) => l.returnable_qty > 0)} empty="Không còn hàng nào có thể trả" columns={[
           { key: 'p', label: 'Hàng đã giao', render: (l) => <><div className="cell-main">{l.sku} · {l.product_name}</div><div className="cell-sub">{l.delivery_code} · {dmy(l.delivery_date)} · giá {money(l.invoice_price)}</div></> },
           { key: 'r', label: 'Có thể trả', align: 'right', render: (l) => fq(l.returnable_qty) },
-          { key: 'q', label: 'Số trả', align: 'right', render: (l) => <NumInput money={false} stepper min={0} max={l.returnable_qty} value={q[l.id]} onChange={(v) => setQ((s) => ({ ...s, [l.id]: v }))} style={{ maxWidth: 150, marginLeft: 'auto' }} aria-label="Số trả" /> },
-          { key: 's', label: 'Nhập lại kho?', render: (l) => <Check checked={rs[l.id] !== false} onChange={(v) => setRs((s) => ({ ...s, [l.id]: v }))}>{rs[l.id] === false ? 'Hàng lỗi – ghi hao hụt' : 'Nhập lại để bán'}</Check> },
+          { key: 'q', label: 'Số trả', align: 'right', render: (l) => qtyInput(l, l.returnable_qty) },
+          restockCol,
         ]} />
       )}
       <div className="grid">

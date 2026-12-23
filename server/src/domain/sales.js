@@ -691,127 +691,176 @@ export function sales_return(p) {
   const o = one(`select * from sales_orders where id = ?`, p.order_id);
   if (!o) fail('Không tìm thấy đơn hàng');
   requirePerm(o.book_id, 'ban_hang');
-  return once(p, o.book_id, 'sales_return', () => {
-    const d = asDate(p.date) || today();
-    checkDate(o.book_id, d);
-    checkTxnDate(o.book_id, 'tra_hang', d);
-    const rc = nextCode(o.book_id, 'TL'); const rid = uuid();
-    insert('sales_returns', { id: rid, book_id: o.book_id, code: rc, order_id: o.id, return_date: d, reason: p.reason ?? null, note: p.note ?? null,
-      created_by: ctx.uid, created_at: nowIso() });
-    const loss = []; let n = 0;
+  return once(p, o.book_id, 'sales_return', () => doSalesReturn(o, p));
+}
+
+// Lập một phiếu trả cho một đơn. groupId: phiếu thuộc một lần trả gộp nhiều hóa đơn (sales_return_total)
+function doSalesReturn(o, p, groupId = null) {
+  const d = asDate(p.date) || today();
+  checkDate(o.book_id, d);
+  checkTxnDate(o.book_id, 'tra_hang', d);
+  const rc = nextCode(o.book_id, 'TL'); const rid = uuid();
+  insert('sales_returns', { id: rid, book_id: o.book_id, code: rc, order_id: o.id, return_date: d, reason: p.reason ?? null, note: p.note ?? null, group_id: groupId,
+    created_by: ctx.uid, created_at: nowIso() });
+  const loss = []; let n = 0;
+  for (const ln of p.lines || []) {
+    const q = num(ln.qty) ?? 0;
+    if (q <= 0) continue;
+    const restock = bool(ln.restock) ?? true;
+    const dl = one(`select x.*, sl.unit_price * (1 - sl.discount_pct / 100.0) as invoice_price from delivery_lines x
+      join deliveries dd on dd.id = x.delivery_id join sales_order_lines sl on sl.id = x.order_line_id where x.id = ? and dd.order_id = ?`, ln.delivery_line_id, o.id);
+    if (!dl) fail(`Dòng giao hàng không thuộc đơn ${o.code}`);
+    if (q > dl.qty - dl.returned_qty) fail(`Số lượng trả vượt số đã giao chưa trả (còn ${dl.qty - dl.returned_qty})`);
+    const full = q === dl.qty - dl.returned_qty;
+    // Hàng trả tính theo đơn giá trên hóa đơn bán (sau chiết khấu dòng), không chia lại phần giảm giá cả đơn
+    const rev = rnd(q * dl.invoice_price);
+    const rlid = uuid();
+    insert('sales_return_lines', { id: rlid, return_id: rid, book_id: o.book_id, delivery_line_id: dl.id, product_id: dl.product_id, qty: q,
+      revenue: rev, cogs: 0, restock: restock ? 1 : 0 });
+    let cg = 0;
+    for (const m of all(`select product_id, sum(qty) as qty, sum(value) as value from stock_moves
+        where doc_type = 'giao' and line_id = ? and qty < 0 group by product_id order by product_id`, dl.id)) {
+      const cq = -m.qty * q / dl.qty;
+      let cv;
+      if (full) {
+        const prev = one(`select coalesce(sum(sm.value), 0) as s from stock_moves sm join sales_return_lines srl on srl.id = sm.line_id
+          where sm.doc_type = 'tra_hang' and srl.delivery_line_id = ? and sm.product_id = ? and srl.id <> ?`, dl.id, m.product_id, rlid).s;
+        cv = -m.value - prev;
+      } else cv = rnd(-m.value * q / dl.qty);
+      const v = postMove(o.book_id, m.product_id, d, cq, null, 'tra_hang', rid, rc, rlid, p.reason ?? null, cv);
+      cg += v;
+      if (!restock) loss.push({ product_id: m.product_id, qty_delta: -cq, value: v });
+    }
+    if (one(`select 1 from products where id = ? and product_type = 'dich_vu'`, dl.product_id)) cg = full ? dl.cogs - one(`select coalesce(sum(cogs), 0) as s from sales_return_lines where delivery_line_id = ? and id <> ?`, dl.id, rlid).s : rnd(dl.cogs * q / dl.qty);
+    run(`update sales_return_lines set cogs = ? where id = ?`, cg, rlid);
+    run(`update delivery_lines set returned_qty = returned_qty + ? where id = ?`, q, dl.id);
+    run(`update sales_order_lines set returned_qty = returned_qty + ? where id = ?`, q, dl.order_line_id);
+    n++;
+  }
+  if (!n) fail('Chưa nhập số lượng trả');
+  checkReturnLimit(o.book_id, rid, d);
+  // Phí trả hàng: cửa hàng giữ lại, khách được ghi giảm ít hơn. Trừ vào doanh thu giảm của từng dòng theo tỷ lệ,
+  // nên doanh thu thuần, công nợ và báo cáo tự đúng mà không cần tính riêng khoản phí.
+  // Nhập theo % trên tổng tiền hàng trả (fee_pct) hoặc số tiền (fee)
+  const rl = all(`select id, revenue from sales_return_lines where return_id = ? order by rowid`, rid);
+  const tot = rl.reduce((s, x) => s + x.revenue, 0);
+  const pct = num(p.fee_pct);
+  if (pct != null && (pct < 0 || pct > 100)) fail('Phí trả hàng phải từ 0 đến 100%');
+  const fee = pct != null ? rnd(tot * pct / 100) : rnd(num(p.fee) ?? 0);
+  if (fee < 0) fail('Phí trả hàng không được âm');
+  if (fee > 0) {
+    if (fee > tot) fail(`Phí trả hàng (${fee}) lớn hơn giá trị hàng trả (${tot})`);
+    let acc = 0;
+    rl.forEach((x, i) => {
+      const cut = i === rl.length - 1 ? fee - acc : rnd(fee * x.revenue / tot);
+      acc += cut;
+      run(`update sales_return_lines set revenue = revenue - ?, fee = ? where id = ?`, cut, cut, x.id);
+    });
+    run(`update sales_returns set fee = ? where id = ?`, fee, rid);
+  }
+  returnPoints(o.book_id, o.customer_id, one(`select coalesce(sum(revenue), 0) as r from sales_return_lines where return_id = ?`, rid).r, rid, rc, d);
+  const adj = loss.length ? doAdjust(o.book_id, d, 'hang_tra_loi', 'Hàng khách trả bị lỗi, không nhập lại kho – phiếu ' + rc, loss, false) : null;
+  let pay = null;
+  const refund = num(p.refund?.amount) ?? 0;
+  if (refund > 0) {
+    requirePerm(o.book_id, 'thu_chi');
+    pay = doPayment(o.book_id, { kind: 'hoan_khach', date: d, fund_id: p.refund.fund_id, party_id: o.customer_id, amount: refund, method: p.refund.method,
+      note: 'Hoàn tiền trả hàng ' + rc, allocations: [{ doc_type: 'don_ban', doc_id: o.id, amount: refund }] });
+  }
+  logOrder(o.id, 'tra_hang', `Khách trả hàng – phiếu ${rc}`, [
+    ...all(`select p.sku, p.name, p.unit, l.qty, l.restock from sales_return_lines l join products p on p.id = l.product_id where l.return_id = ?`, rid)
+      .map((r) => `${r.sku} · ${r.name}: ${r.qty} ${r.unit}${r.restock ? '' : ' (hàng lỗi, không nhập kho)'}`),
+    fee > 0 ? `Phí trả hàng: ${vnd(fee)}` : null, p.reason ? `Lý do: ${p.reason}` : null].filter(Boolean));
+  return { id: rid, code: rc, refund_code: pay?.code ?? null, loss_code: adj?.code ?? null,
+    revenue: one(`select sum(revenue) as s from sales_return_lines where return_id = ?`, rid).s };
+}
+
+// Trả theo tổng số khách đã lấy: khách lấy lẻ tẻ nhiều đợt, số trả lớn hơn số của từng đợt. Các dòng giao thuộc nhiều đơn của cùng một khách
+// được lập mỗi đơn một phiếu trả (công nợ, thuế, giá vốn vẫn đúng theo từng hóa đơn), chung group_id để xem, in và xóa như một lần trả.
+export function sales_return_total(p) {
+  const b = p.book_id;
+  requirePerm(b, 'ban_hang');
+  return once(p, b, 'sales_return_total', () => {
+    const byOrder = new Map();
     for (const ln of p.lines || []) {
-      const q = num(ln.qty) ?? 0;
-      if (q <= 0) continue;
-      const restock = bool(ln.restock) ?? true;
-      const dl = one(`select x.*, sl.unit_price * (1 - sl.discount_pct / 100.0) as invoice_price from delivery_lines x
-        join deliveries dd on dd.id = x.delivery_id join sales_order_lines sl on sl.id = x.order_line_id where x.id = ? and dd.order_id = ?`, ln.delivery_line_id, o.id);
-      if (!dl) fail(`Dòng giao hàng không thuộc đơn ${o.code}`);
-      if (q > dl.qty - dl.returned_qty) fail(`Số lượng trả vượt số đã giao chưa trả (còn ${dl.qty - dl.returned_qty})`);
-      const full = q === dl.qty - dl.returned_qty;
-      // Hàng trả tính theo đơn giá trên hóa đơn bán (sau chiết khấu dòng), không chia lại phần giảm giá cả đơn
-      const rev = rnd(q * dl.invoice_price);
-      const rlid = uuid();
-      insert('sales_return_lines', { id: rlid, return_id: rid, book_id: o.book_id, delivery_line_id: dl.id, product_id: dl.product_id, qty: q,
-        revenue: rev, cogs: 0, restock: restock ? 1 : 0 });
-      let cg = 0;
-      for (const m of all(`select product_id, sum(qty) as qty, sum(value) as value from stock_moves
-          where doc_type = 'giao' and line_id = ? and qty < 0 group by product_id order by product_id`, dl.id)) {
-        const cq = -m.qty * q / dl.qty;
-        let cv;
-        if (full) {
-          const prev = one(`select coalesce(sum(sm.value), 0) as s from stock_moves sm join sales_return_lines srl on srl.id = sm.line_id
-            where sm.doc_type = 'tra_hang' and srl.delivery_line_id = ? and sm.product_id = ? and srl.id <> ?`, dl.id, m.product_id, rlid).s;
-          cv = -m.value - prev;
-        } else cv = rnd(-m.value * q / dl.qty);
-        const v = postMove(o.book_id, m.product_id, d, cq, null, 'tra_hang', rid, rc, rlid, p.reason ?? null, cv);
-        cg += v;
-        if (!restock) loss.push({ product_id: m.product_id, qty_delta: -cq, value: v });
+      if (!((num(ln.qty) ?? 0) > 0)) continue;
+      const oid = one(`select d.order_id from delivery_lines x join deliveries d on d.id = x.delivery_id where x.id = ? and x.book_id = ?`, ln.delivery_line_id, b)?.order_id;
+      if (!oid) fail('Không tìm thấy dòng hàng đã giao');
+      if (!byOrder.has(oid)) byOrder.set(oid, []);
+      byOrder.get(oid).push(ln);
+    }
+    if (!byOrder.size) fail('Chưa nhập số lượng trả');
+    const orders = [...byOrder.keys()].map((id) => one(`select * from sales_orders where id = ?`, id));
+    if (!p.customer_id || orders.some((o) => o.customer_id !== p.customer_id)) fail('Hàng trả phải cùng của một khách hàng');
+    const group = orders.length > 1 ? uuid() : null;
+    const base = { date: p.date, reason: p.reason, note: p.note, fee_pct: num(p.fee_pct) ?? 0 };
+    const slips = orders.map((o) => doSalesReturn(o, { ...base, lines: byOrder.get(o.id) }, group));
+    // Hoàn tiền: một phiếu chi, trừ vào phần khách đã trả thừa của từng đơn vừa trả hàng
+    let left = rnd(num(p.refund?.amount) ?? 0); let pay = null;
+    if (left > 0) {
+      requirePerm(b, 'thu_chi');
+      const amount = left; const allocations = [];
+      for (const o of orders) {
+        const v = one(`select paid_net - delivered_value as over from v_sales_orders where id = ?`, o.id);
+        const a = Math.min(left, Math.max(0, rnd(v.over)));
+        if (a > 0) { allocations.push({ doc_type: 'don_ban', doc_id: o.id, amount: a }); left -= a; }
       }
-      if (one(`select 1 from products where id = ? and product_type = 'dich_vu'`, dl.product_id)) cg = full ? dl.cogs - one(`select coalesce(sum(cogs), 0) as s from sales_return_lines where delivery_line_id = ? and id <> ?`, dl.id, rlid).s : rnd(dl.cogs * q / dl.qty);
-      run(`update sales_return_lines set cogs = ? where id = ?`, cg, rlid);
-      run(`update delivery_lines set returned_qty = returned_qty + ? where id = ?`, q, dl.id);
-      run(`update sales_order_lines set returned_qty = returned_qty + ? where id = ?`, q, dl.order_line_id);
-      n++;
+      if (left > 0) fail(`Số tiền hoàn vượt phần khách đã trả thừa ${vnd(left)}`);
+      pay = doPayment(b, { kind: 'hoan_khach', date: asDate(p.date) || today(), fund_id: p.refund.fund_id, party_id: p.customer_id, amount, method: p.refund.method,
+        note: 'Hoàn tiền trả hàng ' + slips[0].code, allocations });
     }
-    if (!n) fail('Chưa nhập số lượng trả');
-    checkReturnLimit(o.book_id, rid, d);
-    // Phí trả hàng: cửa hàng giữ lại, khách được ghi giảm ít hơn. Trừ vào doanh thu giảm của từng dòng theo tỷ lệ,
-    // nên doanh thu thuần, công nợ và báo cáo tự đúng mà không cần tính riêng khoản phí.
-    // Nhập theo % trên tổng tiền hàng trả (fee_pct) hoặc số tiền (fee)
-    const rl = all(`select id, revenue from sales_return_lines where return_id = ? order by rowid`, rid);
-    const tot = rl.reduce((s, x) => s + x.revenue, 0);
-    const pct = num(p.fee_pct);
-    if (pct != null && (pct < 0 || pct > 100)) fail('Phí trả hàng phải từ 0 đến 100%');
-    const fee = pct != null ? rnd(tot * pct / 100) : rnd(num(p.fee) ?? 0);
-    if (fee < 0) fail('Phí trả hàng không được âm');
-    if (fee > 0) {
-      if (fee > tot) fail(`Phí trả hàng (${fee}) lớn hơn giá trị hàng trả (${tot})`);
-      let acc = 0;
-      rl.forEach((x, i) => {
-        const cut = i === rl.length - 1 ? fee - acc : rnd(fee * x.revenue / tot);
-        acc += cut;
-        run(`update sales_return_lines set revenue = revenue - ?, fee = ? where id = ?`, cut, cut, x.id);
-      });
-      run(`update sales_returns set fee = ? where id = ?`, fee, rid);
-    }
-    returnPoints(o.book_id, o.customer_id, one(`select coalesce(sum(revenue), 0) as r from sales_return_lines where return_id = ?`, rid).r, rid, rc, d);
-    const adj = loss.length ? doAdjust(o.book_id, d, 'hang_tra_loi', 'Hàng khách trả bị lỗi, không nhập lại kho – phiếu ' + rc, loss, false) : null;
-    let pay = null;
-    const refund = num(p.refund?.amount) ?? 0;
-    if (refund > 0) {
-      requirePerm(o.book_id, 'thu_chi');
-      pay = doPayment(o.book_id, { kind: 'hoan_khach', date: d, fund_id: p.refund.fund_id, party_id: o.customer_id, amount: refund, method: p.refund.method,
-        note: 'Hoàn tiền trả hàng ' + rc, allocations: [{ doc_type: 'don_ban', doc_id: o.id, amount: refund }] });
-    }
-    logOrder(o.id, 'tra_hang', `Khách trả hàng – phiếu ${rc}`, [
-      ...all(`select p.sku, p.name, p.unit, l.qty, l.restock from sales_return_lines l join products p on p.id = l.product_id where l.return_id = ?`, rid)
-        .map((r) => `${r.sku} · ${r.name}: ${r.qty} ${r.unit}${r.restock ? '' : ' (hàng lỗi, không nhập kho)'}`),
-      fee > 0 ? `Phí trả hàng: ${vnd(fee)}` : null, p.reason ? `Lý do: ${p.reason}` : null].filter(Boolean));
-    return { id: rid, code: rc, refund_code: pay?.code ?? null, loss_code: adj?.code ?? null,
-      revenue: one(`select sum(revenue) as s from sales_return_lines where return_id = ?`, rid).s };
+    return { id: slips[0].id, code: slips.map((x) => x.code).join(', '), codes: slips.map((x) => x.code), refund_code: pay?.code ?? null,
+      revenue: slips.reduce((t, x) => t + x.revenue, 0) };
   });
 }
 
 // Xóa phiếu trả hàng lập nhầm: như chưa từng trả. Hàng bỏ khỏi kho (và phiếu xuất hủy hàng lỗi đi kèm), số đã trả của hóa đơn giảm,
 // doanh thu / công nợ / điểm tích lũy trở lại như trước, phiếu chi hoàn tiền của phiếu này (nếu có) được hủy theo.
+// Phiếu thuộc một lần trả gộp nhiều hóa đơn thì xóa cả lần trả.
 export function delete_sales_return(p) {
   const r = one(`select * from sales_returns where id = ?`, p.id);
   if (!r) fail('Không tìm thấy phiếu trả hàng');
   requirePerm(r.book_id, 'ban_hang');
   return once(p, r.book_id, 'delete_sales_return', () => {
-    const o = one(`select * from sales_orders where id = ?`, r.order_id);
-    checkDate(r.book_id, r.return_date);
-    checkEinvoiceLock(o);
-    const lines = all(`select l.*, x.order_line_id from sales_return_lines l join delivery_lines x on x.id = l.delivery_line_id where l.return_id = ?`, r.id);
-    const products = [...new Set(all(`select product_id from stock_moves where doc_type in ('tra_hang', 'dieu_chinh') and doc_id = ?`, r.id).map((x) => x.product_id))];
-    const refunds = all(`select id from payments where book_id = ? and kind = 'hoan_khach' and voided = 0 and note = ?`, r.book_id, 'Hoàn tiền trả hàng ' + r.code);
-    for (const f of refunds) void_payment({ id: f.id, reason: `Xóa phiếu trả hàng ${r.code}` });
-    // Phiếu xuất hủy hàng lỗi sinh ra cùng phiếu trả (hàng lỗi không nhập lại kho)
-    const loss = one(`select id, adj_date from stock_adjustments where book_id = ? and reason = 'hang_tra_loi' and note = ?`, r.book_id, 'Hàng khách trả bị lỗi, không nhập lại kho – phiếu ' + r.code);
-    if (loss) {
-      products.push(...all(`select product_id from stock_adjustment_lines where adjustment_id = ?`, loss.id).map((x) => x.product_id));
-      dropDocMoves(r.book_id, 'dieu_chinh', [loss.id], loss.adj_date);
-      run(`delete from stock_adjustments where id = ?`, loss.id);
-    }
-    dropDocMoves(r.book_id, 'tra_hang', [r.id], r.return_date);
-    // Hàng trả đã nhập kho rồi bán tiếp thì bỏ phiếu trả sẽ làm tồn kho âm
-    if (!bookSettings(r.book_id).allow_oversell) {
-      for (const x of all(`select sku, name, on_hand from products where id in (select value from json_each(?)) and on_hand < 0`, JSON.stringify(products))) {
-        fail(`Không xóa được: ${x.sku} – ${x.name} đã bán bớt phần hàng khách trả, xóa phiếu sẽ làm tồn kho âm ${-x.on_hand}.`);
-      }
-    }
-    for (const l of lines) {
-      run(`update delivery_lines set returned_qty = returned_qty - ? where id = ?`, l.qty, l.delivery_line_id);
-      run(`update sales_order_lines set returned_qty = returned_qty - ? where id = ?`, l.qty, l.order_line_id);
-    }
-    const text = all(`select p.sku, p.name, p.unit, l.qty from sales_return_lines l join products p on p.id = l.product_id where l.return_id = ?`, r.id)
-      .map((x) => `${x.sku} · ${x.name}: ${x.qty} ${x.unit}`);
-    cancelPoints(r.id, today());
-    run(`delete from sales_returns where id = ?`, r.id);
-    logOrder(r.order_id, 'xoa_tra_hang', `Xóa phiếu trả hàng ${r.code} (trả ngày ${r.return_date.split('-').reverse().join('/')})`,
-      [...text, ...(trimNz(p.reason) ? [`Lý do: ${p.reason}`] : []), 'Hàng trả đã bỏ khỏi kho, doanh thu và công nợ trở lại như trước khi trả']);
-    return { ok: true, code: r.code, refunds: refunds.length };
+    const group = r.group_id ? all(`select * from sales_returns where book_id = ? and group_id = ? order by code`, r.book_id, r.group_id) : [r];
+    const refunds = group.reduce((t, x) => t + dropSalesReturn(x, p.reason), 0);
+    return { ok: true, code: group.map((x) => x.code).join(', '), refunds };
   });
+}
+
+function dropSalesReturn(r, reason) {
+  const o = one(`select * from sales_orders where id = ?`, r.order_id);
+  checkDate(r.book_id, r.return_date);
+  checkEinvoiceLock(o);
+  const lines = all(`select l.*, x.order_line_id from sales_return_lines l join delivery_lines x on x.id = l.delivery_line_id where l.return_id = ?`, r.id);
+  const products = [...new Set(all(`select product_id from stock_moves where doc_type in ('tra_hang', 'dieu_chinh') and doc_id = ?`, r.id).map((x) => x.product_id))];
+  const refunds = all(`select id from payments where book_id = ? and kind = 'hoan_khach' and voided = 0 and note = ?`, r.book_id, 'Hoàn tiền trả hàng ' + r.code);
+  for (const f of refunds) void_payment({ id: f.id, reason: `Xóa phiếu trả hàng ${r.code}` });
+  // Phiếu xuất hủy hàng lỗi sinh ra cùng phiếu trả (hàng lỗi không nhập lại kho)
+  const loss = one(`select id, adj_date from stock_adjustments where book_id = ? and reason = 'hang_tra_loi' and note = ?`, r.book_id, 'Hàng khách trả bị lỗi, không nhập lại kho – phiếu ' + r.code);
+  if (loss) {
+    products.push(...all(`select product_id from stock_adjustment_lines where adjustment_id = ?`, loss.id).map((x) => x.product_id));
+    dropDocMoves(r.book_id, 'dieu_chinh', [loss.id], loss.adj_date);
+    run(`delete from stock_adjustments where id = ?`, loss.id);
+  }
+  dropDocMoves(r.book_id, 'tra_hang', [r.id], r.return_date);
+  // Hàng trả đã nhập kho rồi bán tiếp thì bỏ phiếu trả sẽ làm tồn kho âm
+  if (!bookSettings(r.book_id).allow_oversell) {
+    for (const x of all(`select sku, name, on_hand from products where id in (select value from json_each(?)) and on_hand < 0`, JSON.stringify(products))) {
+      fail(`Không xóa được: ${x.sku} – ${x.name} đã bán bớt phần hàng khách trả, xóa phiếu sẽ làm tồn kho âm ${-x.on_hand}.`);
+    }
+  }
+  for (const l of lines) {
+    run(`update delivery_lines set returned_qty = returned_qty - ? where id = ?`, l.qty, l.delivery_line_id);
+    run(`update sales_order_lines set returned_qty = returned_qty - ? where id = ?`, l.qty, l.order_line_id);
+  }
+  const text = all(`select p.sku, p.name, p.unit, l.qty from sales_return_lines l join products p on p.id = l.product_id where l.return_id = ?`, r.id)
+    .map((x) => `${x.sku} · ${x.name}: ${x.qty} ${x.unit}`);
+  cancelPoints(r.id, today());
+  run(`delete from sales_returns where id = ?`, r.id);
+  logOrder(r.order_id, 'xoa_tra_hang', `Xóa phiếu trả hàng ${r.code} (trả ngày ${r.return_date.split('-').reverse().join('/')})`,
+    [...text, ...(trimNz(reason) ? [`Lý do: ${reason}`] : []), 'Hàng trả đã bỏ khỏi kho, doanh thu và công nợ trở lại như trước khi trả']);
+  return refunds.length;
 }
 
 // Lập bù phiếu nhập cho hàng NCC / xưởng đã giao thẳng cho khách trước khi có tính năng tự nhập (chủ sổ chạy một lần).

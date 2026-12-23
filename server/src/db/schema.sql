@@ -335,6 +335,7 @@ create table if not exists sales_returns (
   return_date text not null,
   reason text, note text,
   created_by text, created_at text not null,
+  group_id text,  -- trả gộp theo tổng số khách đã lấy (nhiều hóa đơn): các phiếu của cùng một lần trả chung mã này
   fee real not null default 0 check (fee >= 0)   -- phí trả hàng cửa hàng giữ lại: đã trừ sẵn vào revenue của các dòng trả
 );
 

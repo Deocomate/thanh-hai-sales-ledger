@@ -201,7 +201,7 @@ function useCustomerInvoices(id, pg = null) {
 }
 
 function OrdersTab({ id, L, c, pg }) {
-  const { can } = useApp();
+  const { can, open } = useApp();
   const [only, setOnly] = useState('');
   const iq = useCustomerInvoices(id, pg);
   // Chứng từ còn nợ của khách (đơn bán ngay / hóa đơn HD): bấm chữ "Chưa thu" / "Đã thu một phần" để thu nhanh hóa đơn đó
@@ -219,7 +219,7 @@ function OrdersTab({ id, L, c, pg }) {
     L.usable_prepaid > 0 ? `tiền khách trả trước chưa trừ vào hóa đơn ${money(L.usable_prepaid)}` : ''].filter(Boolean) : [];
   const rows = useMemo(() => {
     if (!iq.all || !rq.data) return null;
-    const rets = only === 'debt' ? [] : rq.data.map((r) => ({ key: r.id, type: 'tra', code: r.code, day: r.return_date, at: r.created_at, order_id: r.order_id, order_code: r.invoice_code || r.order_code, revenue: r.revenue, status: 'xac_nhan' }));
+    const rets = only === 'debt' ? [] : rq.data.map((r) => ({ key: r.id, type: 'tra', code: r.code, day: r.return_date, at: r.created_at, order_id: r.order_id, order_code: r.invoice_codes || r.order_code, revenue: r.revenue, status: 'xac_nhan' }));
     return [...(only === 'debt' ? owing : all), ...rets].sort((a, b) => String(b.day).localeCompare(String(a.day)) || String(b.at).localeCompare(String(a.at)));
   }, [all, rq.data, only]);
   const tot = (k) => (rows || []).reduce((s, o) => s + (o.type !== 'ban' ? 0 : o[k] || 0), 0);
@@ -231,6 +231,8 @@ function OrdersTab({ id, L, c, pg }) {
           <button type="button" className={only === 'debt' ? 'on' : ''} onClick={() => setOnly('debt')}>Còn nợ ({owing.length})</button>
         </div>
         <span className="grow" />
+        {can('ban_hang') && c.code !== 'KL' && all.some((o) => o.delivered_value > 0) && <Btn icon="return" title="Trả hàng theo tổng số khách đã lấy ở mọi hóa đơn"
+          onClick={() => open('return', { customer: { id, name: c.name } })}>Trả hàng</Btn>}
       </div>
       <ErrorBox error={iq.error || rq.error} />
       <Table rows={rows} rowKey="key" expand={(o, close) => (o.type === 'tra' ? <SalesReturnDetail id={o.key} onClose={close} /> : <SaleDetail orderId={o.order_id} deliveryId={o.delivery_id} onClose={close} />)}

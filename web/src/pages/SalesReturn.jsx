@@ -6,7 +6,7 @@ import { useApp, useQ, useAction } from '../lib/store.jsx';
 import { money, qty as fq, dmy, dmyhm } from '../lib/format.js';
 import { moneyWords } from '../lib/docs/model.js';
 import { saveFile } from '../lib/excel.js';
-import { Btn, ConfirmBtn, ErrorBox, Loading, Modal, Table, useInline } from '../components/ui.jsx';
+import { Btn, ConfirmBtn, ErrorBox, Loading, Modal, Note, Table, useInline } from '../components/ui.jsx';
 
 const linesOf = (r) => (typeof r.lines === 'string' ? JSON.parse(r.lines || '[]') : r.lines || []).filter(Boolean)
   .map((l, i) => { const value = (Number(l.revenue) || 0) + (Number(l.fee) || 0); return { ...l, key: i, value, price: l.qty ? value / l.qty : 0 }; });
@@ -16,7 +16,20 @@ const totals = (r, ls) => { const value = ls.reduce((s, l) => s + l.value, 0); c
 
 function useReturn(id) {
   const q = useQ('sales_returns', [['id', 'eq', id]]);
-  return { r: q.data?.[0], error: q.error, loading: !q.data };
+  const r0 = q.data?.[0];
+  // Trả theo tổng số khách đã lấy: các phiếu của cùng một lần trả (mỗi đơn một phiếu) xem và in chung như một phiếu
+  const g = useQ('sales_returns', [['group_id', 'eq', r0?.group_id]], 'code', undefined, !!r0?.group_id);
+  const r = !r0 ? undefined : r0.group_id ? (g.data ? merge(r0, g.data) : undefined) : { ...r0, src: r0.invoice_codes || r0.order_code, slips: 1 };
+  return { r, error: q.error || g.error, loading: !r };
+}
+function merge(r0, list) {
+  const by = new Map();
+  for (const l of list.flatMap(linesOf)) {
+    const k = [l.sku, Math.round(l.price * 100), l.restock].join('|'); const x = by.get(k);
+    if (x) { x.qty += l.qty; x.revenue += l.revenue; x.fee += Number(l.fee) || 0; } else by.set(k, { ...l, fee: Number(l.fee) || 0 });
+  }
+  return { ...r0, slips: list.length, code: list.map((x) => x.code).join(', '), src: list.map((x) => x.invoice_codes || x.order_code).join(', '),
+    fee: list.reduce((s, x) => s + (Number(x.fee) || 0), 0), lines: [...by.values()].sort((a, b) => String(a.sku).localeCompare(String(b.sku))) };
 }
 
 export function SalesReturnDetail({ id, onClose }) {
@@ -26,19 +39,20 @@ export function SalesReturnDetail({ id, onClose }) {
   const inline = useInline();
   if (!r) return <Modal title="Phiếu trả hàng" onClose={onClose} size="lg">{error ? <ErrorBox error={error} /> : <Loading />}</Modal>;
   const ls = linesOf(r); const t = totals(r, ls);
-  const src = r.invoice_code || r.order_code;
+  const src = r.src; const many = r.slips > 1;
   const openSrc = () => { onClose(); open('sale-invoice', { orderId: r.order_id, deliveryId: r.invoice_id || null }); };
   return (
     <Modal title={r.customer_name || 'Phiếu trả hàng'} onClose={onClose} size="xl" subtitle={`${r.code} · Trả hàng từ hóa đơn ${src}`}
       footer={<>
         {inline && <Btn icon="return" onClick={() => open('sale-return', { id })}>Xem chi tiết phiếu trả</Btn>}
-        <Btn icon="order" onClick={openSrc}>Mở hóa đơn {src}</Btn>
+        {!many && <Btn icon="order" onClick={openSrc}>Mở hóa đơn {r.invoice_code || r.order_code}</Btn>}
         {can('ban_hang') && <ConfirmBtn icon="trash" busy={busy} onConfirm={async () => {
           if (await run('delete_sales_return', { id }, `Đã xóa phiếu trả hàng ${r.code} — hàng trả đã bỏ khỏi kho, hóa đơn ${src} trở lại như trước khi trả`)) onClose();
-        }}>Xóa phiếu trả hàng</ConfirmBtn>}
+        }}>{many ? `Xóa cả lần trả (${r.slips} phiếu)` : 'Xóa phiếu trả hàng'}</ConfirmBtn>}
         <span className="grow" />
         <Btn kind="primary" icon="print" onClick={() => open('sale-return-print', { id })}>In hóa đơn trả hàng</Btn>
       </>}>
+      {many && <Note>Khách trả theo tổng số đã lấy nên lần trả này gồm {r.slips} phiếu ({r.code}), mỗi đơn một phiếu. Bên dưới là tổng cả lần trả.</Note>}
       <div className="od-info">
         <label><span>Ngày trả</span><b>{dmy(r.return_date)}</b></label>
         <label><span>Hóa đơn gốc</span><b>{src}</b></label>
@@ -74,7 +88,7 @@ function slipHtml(r, ls, t, esc) {
 <p style="text-align:center; font-size:18pt; margin-top:8pt; margin-bottom:8pt"><strong>HÓA ĐƠN TRẢ HÀNG</strong></p>
 <p>Khách hàng: <strong>${esc(r.customer_name)}</strong>${r.customer_phone ? ` · ĐT: ${esc(r.customer_phone)}` : ''}</p>
 ${r.customer_address ? `<p>Địa chỉ: ${esc(r.customer_address)}</p>` : ''}
-<p>Trả hàng từ hóa đơn: <strong>${esc(r.invoice_code || r.order_code)}</strong></p>
+<p>Trả hàng từ hóa đơn: <strong>${esc(r.src)}</strong></p>
 ${r.reason ? `<p>Lý do trả: ${esc(r.reason)}</p>` : ''}
 <table data-border="1" style="margin-top:6pt"><colgroup><col style="width:52px"><col style="width:150px"><col><col style="width:56px"><col style="width:56px"><col style="width:90px"><col style="width:110px"></colgroup><tbody>
 <tr>${['STT', 'Mã hàng', 'Tên hàng', 'ĐVT', 'SL', 'Đơn giá', 'Thành tiền'].map((h) => `<th style="text-align:center">${h}</th>`).join('')}</tr>${rows}</tbody></table>
@@ -101,7 +115,7 @@ export function SalesReturnSlip({ id, onClose }) {
     try {
       const [{ pdfBlob }, { imagesFile }, { esc }] = await Promise.all([import('../lib/docs/pdf.js'), import('../lib/docs/image.js'), import('../lib/docs/tokens.js')]);
       const doc = { html: slipHtml(r, ls, t, esc), font: 'Tinos', base: 11, ...(small ? { paper: 'A5', orient: 'landscape' } : { paper: 'A4' }), title: 'Hóa đơn trả hàng', code: r.code };
-      const base = `hoa-don-tra-hang_${r.code}`;
+      const base = `hoa-don-tra-hang_${r.code.replace(/, /g, '_')}`;
       const f = await imagesFile([{ name: base, pdf: await pdfBlob(doc) }], base);
       if (await saveFile(f.name, f.blob)) toast(`Đã tạo ${f.name}${f.count > 1 ? ` (${f.count} ảnh)` : ''}`);
     } catch (e) { toast('Không tạo được ảnh: ' + e.message, 'err'); } finally { setBusy(false); }
@@ -119,7 +133,7 @@ export function SalesReturnSlip({ id, onClose }) {
           <h2>HÓA ĐƠN TRẢ HÀNG</h2>
           <div>Khách hàng: <b>{r.customer_name}</b>{r.customer_phone ? ` · ĐT: ${r.customer_phone}` : ''}</div>
           {r.customer_address && <div>Địa chỉ: {r.customer_address}</div>}
-          <div>Trả hàng từ hóa đơn: <b>{r.invoice_code || r.order_code}</b></div>
+          <div>Trả hàng từ hóa đơn: <b>{r.src}</b></div>
           {r.reason && <div>Lý do trả: {r.reason}</div>}
           <table>
             <thead><tr><th>STT</th><th>Mã hàng</th><th>Tên hàng</th><th>ĐVT</th><th>SL</th><th>Đơn giá</th><th>Thành tiền</th></tr></thead>

@@ -285,6 +285,10 @@ function keepSignTogether(content, fit) {
   for (let i = content.length - 1; i >= 0; i--) {
     const t = content[i];
     const body = t?.table?.body;
+    // Đơn đặt hàng công ty: dòng ngày là hàng đầu của chính bảng chữ ký (hai hàng) — giữ cả bảng trên một trang, không bớt chỗ ký
+    if (body?.length === 2 && t.layout === 'tplPlain' && body[1].some((c) => Array.isArray(c?.stack) && c.stack.filter(isBlank).length >= 2)) {
+      content[i] = { stack: [t], unbreakable: true }; return;
+    }
     if (!body || t.layout !== 'tplPlain' || body.length !== 1) continue;
     const cells = body[0].filter((c) => Array.isArray(c?.stack));
     const most = Math.max(0, ...cells.map((c) => c.stack.filter(isBlank).length));
@@ -305,7 +309,7 @@ function keepSignTogether(content, fit) {
 }
 // Dựng tệp; khối chữ ký nào bị đẩy sang đầu trang mới thì bớt một dòng trống rồi dựng lại (pdfmake sửa định nghĩa khi dàn trang nên mỗi lần
 // dựng lại định nghĩa từ đầu). make(fit) → định nghĩa; onNode: ghi vị trí các nút (bản xem trước); reset: xóa ghi của lần dựng trước
-async function renderFitted(make, { onNode, reset } = {}) {
+async function renderFitted(make, { onNode, reset, at: seen } = {}) {
   const ks = []; const done = new Set(); const breaks = []; let tries = 0;
   for (;;) {
     const fit = { seq: 0, ks, found: [], jseq: 0, breaks, rows: [] };
@@ -330,15 +334,53 @@ async function renderFitted(make, { onNode, reset } = {}) {
       }
       if (again) tries++;
     }
-    if (!again) return blob;
+    if (!again) { if (seen) Object.assign(seen, at); return blob; }
   }
 }
 
+// ---------- Chân trang và số trang ----------
+// Chứng từ từ hai trang trở lên: lề dưới rộng ít nhất chừng này (mm) và in "Trang 1/2" ở giữa chân trang. Chứng từ một trang giữ nguyên lề của mẫu
+// (nới lề có thể đẩy khối chữ ký sang trang hai) và không đánh số.
+const FOOT_MM = { A4: 25, A5: 18 };
+const footOf = (doc) => FOOT_MM[doc.paper] || FOOT_MM.A4;
+const docStart = (i) => `dst${i}`;
+// Dựng thử để biết số trang, rồi dựng lại có chân trang rộng và số trang nếu cần. make(fit, foot) → định nghĩa.
+// Tệp gộp nhiều chứng từ: mỗi chứng từ đánh số riêng từ 1; nới lề làm chứng từ một trang tràn sang trang hai thì giữ lề của mẫu, chỉ đánh số.
+async function renderNumbered(make, docs, opts = {}) {
+  const d0 = docs[0]; const numbered = !opts.onePage && !!pageSize(d0).h;
+  let ranges = null; // [{ from, count }] theo từng chứng từ, lấy từ lần dựng trước
+  const pass = async (foot) => {
+    let total = 1; const at = {}; const use = ranges;
+    const footer = (page, n) => {
+      total = n;
+      const g = use && [...use].reverse().find((x) => page >= x.from);
+      if (!g || g.count < 2) return null;
+      const h = Math.max(foot || 0, d0.margin?.bottom ?? 10) * MM;
+      return { text: `Trang ${page - g.from + 1}/${g.count}`, alignment: 'center', fontSize: 10, color: '#000', margin: [0, Math.max(2, h * 0.45), 0, 0] };
+    };
+    const blob = await renderFitted((fit) => { const def = make(fit, foot); if (numbered) def.footer = footer; return def; }, { ...opts, at });
+    const from = docs.map((_, i) => (i ? at[docStart(i)] : 1));
+    const next = from.every(Boolean) ? from.map((f, i) => ({ from: f, count: (from[i + 1] || total + 1) - f })) : [{ from: 1, count: total }];
+    const same = JSON.stringify(next) === JSON.stringify(use); ranges = next;
+    return { blob, same };
+  };
+  let out = await pass(0);
+  if (!numbered || ranges.every((g) => g.count < 2)) return out.blob;
+  const single = ranges.map((g) => g.count < 2);
+  let foot = footOf(d0);
+  out = await pass(foot);
+  if (ranges.some((g, i) => single[i] && g.count > 1)) { foot = 0; out = await pass(foot); }
+  // Số trang in ra lấy từ lần dựng trước: lần này chia trang khác thì dựng thêm một lần với số đúng
+  if (!out.same) out = await pass(foot);
+  return out.blob;
+}
+
 // doc: { html, font, paper, orient, margin(mm), title, code } → định nghĩa pdfmake
+// foot: lề dưới tối thiểu (mm)
 // onePage: cả chứng từ trên một trang dài (xuất ảnh) — không chia trang, bỏ ngắt trang trong mẫu; track: ghi vị trí bảng (xem trước)
-export function toPdfDef(doc, { onePage = false, track = null, fit = null } = {}) {
+export function toPdfDef(doc, { onePage = false, track = null, fit = null, foot = 0 } = {}) {
   const size = pageSize(doc); const m = doc.margin || {};
-  const W = size.w * MM; const marg = [m.left ?? 14, m.top ?? 10, m.right ?? 14, m.bottom ?? 10].map((x) => x * MM);
+  const W = size.w * MM; const marg = [m.left ?? 14, m.top ?? 10, m.right ?? 14, Math.max(m.bottom ?? 10, foot)].map((x) => x * MM);
   const body = new DOMParser().parseFromString(`<body>${withBaseSize(doc.html, doc.base)}</body>`, 'text/html').body;
   const fs = doc.base || 10;
   const paged = fit && !onePage && size.h;
@@ -363,13 +405,17 @@ export function toPdfDef(doc, { onePage = false, track = null, fit = null } = {}
 // onePage: mỗi chứng từ là một trang dài (xuất ảnh)
 export async function pdfBlob(docOrList, { onePage = false } = {}) {
   const docs = Array.isArray(docOrList) ? docOrList : [docOrList];
-  return renderFitted((fit) => {
-    const def = toPdfDef(docs[0], { onePage, fit });
-    for (const d of docs.slice(1)) def.content.push({ text: '', pageBreak: 'after' }, ...toPdfDef(d, { onePage, fit }).content);
+  return renderNumbered((fit, foot) => {
+    const def = toPdfDef(docs[0], { onePage, fit, foot });
+    docs.slice(1).forEach((d, i) => {
+      const { content } = toPdfDef(d, { onePage, fit });
+      // Đánh dấu đầu chứng từ để biết nó bắt đầu ở trang nào (số trang riêng từng chứng từ)
+      def.content.push({ text: '', pageBreak: 'after' }, { text: '\u00a0', id: docStart(i + 1), fontSize: 0.1, lineHeight: 0.1 }, ...content);
+    });
     // Gộp nhiều chứng từ: không biết trang của từng chứng từ nên không đặt chữ ký
     if (docs.length > 1) { def.info.title = docs.map((d) => d.title).join(', ') + ' ' + (docs[0].code || ''); delete def.background; }
     return def;
-  });
+  }, docs, { onePage });
 }
 
 // Bản xem trước: tệp PDF đúng như khi tải (onePage = như ảnh) kèm vị trí các bảng có viền trên từng trang (pt):
@@ -378,7 +424,7 @@ export async function pdfPreview(doc, { onePage = false } = {}) {
   let track = null;
   const rows = [];
   // pdfmake gọi hàm này cho mọi nút sau khi dàn trang (mỗi lần dựng lại thì ghi lại từ đầu)
-  const blob = await renderFitted((fit) => { track = { tables: [] }; return toPdfDef(doc, { onePage, track, fit }); }, { reset: () => { rows.length = 0; },
+  const blob = await renderNumbered((fit, foot) => { track = { tables: [] }; return toPdfDef(doc, { onePage, track, fit, foot }); }, [doc], { onePage, reset: () => { rows.length = 0; },
     onNode: (node) => { if (node.id && node.startPosition && String(node.id).startsWith('ct')) rows.push([node.id, node.startPosition]); } });
   const seen = new Set();
   for (const [id, pos] of rows) {

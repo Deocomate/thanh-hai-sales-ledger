@@ -364,7 +364,7 @@ const BUILDERS = {
   de_nghi_tam_ung() { return requestTpl(true); },
   de_nghi_tt() { return requestTpl(false); },
   doi_chieu_sl() { return reconcileTpl('BẢNG ĐỐI CHIẾU SỐ LƯỢNG GIAO HÀNG', '{Bang_Doi_Chieu_So_Luong}', '', { underline: true }); },
-  doi_chieu_tt() { return reconcileTpl('BẢNG ĐỐI CHIẾU CÔNG NỢ', '{Bang_Doi_Chieu_Cong_No}', P(B(I('Tôi xin chân thành cảm ơn!')), `${center}; ${ND}; margin-top:8pt`)); },
+  doi_chieu_tt() { return reconcileTpl('BẢNG ĐỐI CHIẾU CÔNG NỢ', '{Bang_Doi_Chieu_Cong_No}', P(B(I('Tôi xin chân thành cảm ơn!')), `${center}; ${ND}; margin-top:8pt`), { basis: false }); },
   bao_gia() {
     const s = ND;
     return letterhead({ bank: false, gap: 2 }).replace(P('Website: {Website_Don_Vi}', 'margin-bottom:2pt'), '')
@@ -402,13 +402,13 @@ function requestTpl(isAdv) {
     + table(['*', 292], [[cell(''), { h: P(B(I('Hà Nội, {Ngay_Thang_Nam_Thuong}')), `${center}; ${s}`) + P(B(isAdv ? 'Người đề nghị tạm ứng' : 'Người đề nghị thanh toán'), `${center}; ${s}`) }]], { border: false, size: ND });
 }
 // Bảng đối chiếu: tên viết tắt + số bên trái, quốc hiệu bên phải; khách hàng canh trái; ngày và chữ ký canh giữa
-function reconcileTpl(title, tableTok, after, { underline = false } = {}) {
+function reconcileTpl(title, tableTok, after, { underline = false, basis = true } = {}) {
   const motto = underline ? `<u>${MOTTO}</u>` : MOTTO;
   const s = `${ND}; margin-top:5pt`;
   return table(['*', '*'], [[{ h: P('{Ten_Viet_Tat}', 'margin-top:3pt') + P('Số:......./ĐCCN/{Ma_Don_Vi_Ngan}', 'margin-top:6pt') },
     { h: P(B(NATION), center) + P(motto, `${center}; margin-top:4pt`) }]], { border: false, size: HD })
     + TTs(title, 'margin-top:16pt')
-    + P(B('{Can_Cu_Doi_Chieu}'), `${center}; ${ND}; margin-top:2pt; margin-bottom:10pt`)
+    + (basis ? P(B('{Can_Cu_Doi_Chieu}'), `${center}; ${ND}; margin-top:2pt; margin-bottom:10pt`) : '')
     + P(B('KHÁCH HÀNG: {Khach_Hang_In_Hoa}'), s) + P('Địa chỉ: {Dia_Chi_Khach_Hang}', s) + P('Số điện thoại: {So_Dien_Thoai}', `${s}; margin-bottom:10pt`)
     + P(tableTok) + P(`${B('Ghi chú:')} {Ghi_Chu}`, `${ND}; margin-top:6pt`) + after
     + P(B('Hà Nội, {Ngay_Thang_Nam_Thuong}'), `${center}; ${ND}; margin-top:8pt`)
@@ -443,12 +443,13 @@ export const SUGGESTED = {
 export function suggestedTemplates(type) { return (SUGGESTED[type] || []).map((t) => ({ ...t, html: t.html(), sep: DOC_TYPES[type].sep })); }
 
 // Mẫu mặc định (id 'default') của một loại chứng từ
-// Biên bản, hợp đồng, giấy chứng nhận, đối chiếu: lề văn bản hành chính (Nghị định 30/2020: trái 30–35, phải 15–20, trên / dưới 20–25 mm)
+// Biên bản, hợp đồng, giấy chứng nhận, đối chiếu số lượng: lề văn bản hành chính (Nghị định 30/2020: trái 30–35, phải 15–20, trên / dưới 20–25 mm)
+// Đối chiếu công nợ: bảng 8 cột nên dùng lề chung 14 mm hai bên (DEFAULT_MARGIN), tên sản phẩm nằm gọn một dòng
 // Giấy đề nghị: lề như mẫu Word của công ty (khoảng 2 cm)
 const OFFICIAL_MARGIN = { top: 20, right: 20, bottom: 20, left: 30 };
 // Bảng nhiều cột: lề phải 15 để hợp đồng 6 mặt hàng vẫn gọn một trang
 const OFFICIAL_WIDE = { ...OFFICIAL_MARGIN, right: 15 };
-const TYPE_MARGIN = { bien_ban: OFFICIAL_MARGIN, phieu_xuat_kho: OFFICIAL_WIDE, hd_van_chuyen: OFFICIAL_WIDE, cn_xuat_xuong: OFFICIAL_MARGIN, doi_chieu_sl: OFFICIAL_MARGIN, doi_chieu_tt: OFFICIAL_MARGIN,
+const TYPE_MARGIN = { bien_ban: OFFICIAL_MARGIN, phieu_xuat_kho: OFFICIAL_WIDE, hd_van_chuyen: OFFICIAL_WIDE, cn_xuat_xuong: OFFICIAL_MARGIN, doi_chieu_sl: OFFICIAL_MARGIN,
   // Đơn đặt hàng (công ty, cá nhân): lề trên rộng 25 mm ở mọi trang, bằng chân trang của chứng từ nhiều trang
   don_dat_hang: { top: 25, right: 18, bottom: 15, left: 20 }, don_dat_hang_cn: { ...DEFAULT_MARGIN, top: 25 }, de_nghi_tam_ung: { top: 20, right: 20, bottom: 15, left: 19 }, de_nghi_tt: { top: 20, right: 20, bottom: 15, left: 19 } };
 export const defaultMargin = (type) => ({ ...(TYPE_MARGIN[type] || DEFAULT_MARGIN) });

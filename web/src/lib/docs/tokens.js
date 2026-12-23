@@ -166,7 +166,7 @@ function htmlTable(head, rows, widthsPt, size, opt = {}) {
   };
   const tr = (r) => `<tr>${r.filter((c) => c !== null).map(cell).join('')}</tr>`;
   const hd = head.map((h) => ({ ...(typeof h === 'string' ? { text: h } : h), b: true, align: 'center', mid: true, bg: opt.headBg }));
-  return `<table data-border="1" style="font-size:${size}pt"><colgroup>${col}</colgroup><tbody>${tr(hd)}${rows.map(tr).join('')}</tbody></table>`;
+  return `<table data-border="1" style="font-size:${size}pt${opt.fix ? '; --tpl-fix:1' : ''}"><colgroup>${col}</colgroup><tbody>${tr(hd)}${rows.map(tr).join('')}</tbody></table>`;
 }
 
 function docDate(type, data, info) {
@@ -507,6 +507,8 @@ function paysByReceipt(rows, first) {
 // mỗi đợt giao / hóa đơn là một nhóm dòng (hàng, thuế nếu có, rồi dòng "Vận chuyển" nền xám ngay dưới hàng của đợt đó),
 // STT / ngày giao / tổng cộng của đợt ghi ở dòng giữa nhóm (ô nối dọc); phần tổng hợp chữ đậm, cuối bảng là dòng bằng chữ.
 const joinOf = (j, n) => (n < 2 ? undefined : j === 0 ? 'b' : j === n - 1 ? 't' : 'tb');
+// Chữ trong bảng đối chiếu công nợ: 10,5 (nhỏ hơn cỡ 12 chung) để tên sản phẩm nằm gọn một dòng cạnh 7 cột còn lại
+const PAY_PT = 10.5;
 function payTable(data, N, info = {}) {
   if (isProgress(data, info)) return progressTable(data, N, info);
   const f = payFigures(data); const body = [];
@@ -548,7 +550,7 @@ function payTable(data, N, info = {}) {
   if (due < 0) body.push(sumRow('Tiền cọc / khách trả trước còn lại', -due));
   body.push(span(`Bằng chữ: ${moneyWords(owe, false)}.`, { i: true, align: 'center' }));
   const head = ['STT', 'Ngày giao', 'Tên sản phẩm', 'Số lượng', 'ĐVT', 'Đơn giá', 'Thành tiền', 'Tổng cộng'];
-  return { html: htmlTable(head, body, [30, 62, '*', 56, 40, 56, 66, 70], 12), due: owe, total: f.total, paid };
+  return { html: htmlTable(head, body, [30, 62, '*', 56, 40, 56, 66, 70], PAY_PT, { fix: true }), due: owe, total: f.total, paid };
 }
 
 // Biên bản đối chiếu công nợ của đơn thanh toán theo tiến độ giao hàng, lũy kế đến hết ngày chốt (ngày trên biên bản):
@@ -605,7 +607,7 @@ function progressTable(data, N, info = {}) {
   body.push(sumRow(over ? 'Khách đã thanh toán dư' : `Còn thanh toán = (1) − (2)${prev ? ' − (3a) − (3b)' : showDep ? ' − (3)' : ''}`, amount));
   body.push(span(`Bằng chữ: ${moneyWords(amount, false)}.`, { i: true, align: 'center' }));
   const head = ['STT', 'Ngày giao', 'Tên sản phẩm', 'Số lượng', 'ĐVT', 'Đơn giá', 'Thành tiền', 'Tổng cộng'];
-  return { html: htmlTable(head, body, [30, 62, '*', 56, 40, 56, 66, 70], 12), due: over ? 0 : amount, total: st.due, paid: st.due - st.remaining, progress: ratio };
+  return { html: htmlTable(head, body, [30, 62, '*', 56, 40, 56, 66, 70], PAY_PT, { fix: true }), due: over ? 0 : amount, total: st.due, paid: st.due - st.remaining, progress: ratio };
 }
 function quoteTable(q, N) {
   const g = quoteGrid(q, N, { image: (src) => ({ h: `<img src="${src}" style="width:50px">`, align: 'center' }) });

@@ -18,7 +18,7 @@ import { packView } from '../lib/book-profile.js';
 import { Loading, Note } from '../components/ui.jsx';
 import { DOC_TYPES, docSettings, loadDocData, defaults, currentInfo } from '../lib/docs/model.js';
 import { groupsFor, tokenValues, sampleData } from '../lib/docs/tokens.js';
-import { PAPERS, DEFAULT_MARGIN, FONT_CSS, pageSize, marginOf, defaultTemplate, renderTemplate, unknownTokens, sanitizeHtml, fitTables, contentWidthPx, suggestedTemplates, baseFor, withBaseSize } from '../lib/docs/templates.js';
+import { PAPERS, defaultMargin, FONT_CSS, pageSize, marginOf, defaultTemplate, renderTemplate, unknownTokens, sanitizeHtml, fitTables, contentWidthPx, suggestedTemplates, baseFor, withBaseSize } from '../lib/docs/templates.js';
 import { editorUrl, announceTemplates } from '../lib/docs/editor-link.js';
 import { useDocFonts } from '../lib/docs/fonts.js';
 import { StyleAttr, TableX, HrX, PageBreak, TokenNode, toEditorHtml, fromEditorHtml, beautify } from '../lib/docs/editor-ext.js';
@@ -312,7 +312,7 @@ function TemplateEditor({ type, tplId }) {
                   <label key={k}>{l} (mm)<input type="number" min="0" max="50" step="1" value={meta.margin[k]} onChange={(e) => setM('margin', { ...meta.margin, [k]: Math.max(0, Math.min(50, Number(e.target.value) || 0)) })} /></label>
                 ))}
                 <label>Phân cách nghìn<select value={meta.sep} onChange={(e) => setM('sep', e.target.value)}><option value=",">24,000,000</option><option value=".">24.000.000</option></select></label>
-                <button type="button" className="link-btn small" onClick={() => setM('margin', PAPERS[meta.paper].roll ? { top: 3, right: 3, bottom: 3, left: 3 } : { ...DEFAULT_MARGIN })}>Lề mặc định</button>
+                <button type="button" className="link-btn small" onClick={() => setM('margin', PAPERS[meta.paper].roll ? { top: 3, right: 3, bottom: 3, left: 3 } : defaultMargin(type))}>Lề mặc định</button>
               </div>
             </Drop>
           </div>

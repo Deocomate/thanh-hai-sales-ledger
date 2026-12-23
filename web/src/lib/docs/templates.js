@@ -336,7 +336,7 @@ const BUILDERS = {
     const s = `${ND}; margin-top:3pt`;
     const two = (left, phone) => table(['*', 170], [[{ h: P(left, s) }, { h: P(`Điện thoại: ${phone}`, s) }]], { border: false });
     // Cột quốc hiệu rộng cố định để không xuống dòng
-    return table(['*', 300], [[{ h: P(B('{Ten_Phap_Ly_In_Hoa}'), 'margin-top:3pt') },
+    return table(['*', 255], [[{ h: P(B('{Ten_Phap_Ly_In_Hoa}'), 'margin-top:3pt') },
       { h: P(B(NATION), center) + P(`<u>${MOTTO}</u>`, `${center}; margin-top:2pt`) }]], { border: false, size: HD })
       + TTs('HỢP ĐỒNG VẬN CHUYỂN', 'margin-top:16pt')
       + P(I('Hà Nội, {Ngay_Thang_Nam_Thuong}'), `${right}; ${ND}; margin-bottom:4pt`)
@@ -443,11 +443,17 @@ export const SUGGESTED = {
 export function suggestedTemplates(type) { return (SUGGESTED[type] || []).map((t) => ({ ...t, html: t.html(), sep: DOC_TYPES[type].sep })); }
 
 // Mẫu mặc định (id 'default') của một loại chứng từ
+// Biên bản, hợp đồng, giấy chứng nhận, đối chiếu: lề văn bản hành chính (Nghị định 30/2020: trái 30–35, phải 15–20, trên / dưới 20–25 mm)
 // Giấy đề nghị: lề như mẫu Word của công ty (khoảng 2 cm)
-const TYPE_MARGIN = { don_dat_hang: { top: 15, right: 18, bottom: 15, left: 20 }, de_nghi_tam_ung: { top: 20, right: 20, bottom: 15, left: 19 }, de_nghi_tt: { top: 20, right: 20, bottom: 15, left: 19 } };
+const OFFICIAL_MARGIN = { top: 20, right: 20, bottom: 20, left: 30 };
+// Bảng nhiều cột: lề phải 15 để hợp đồng 6 mặt hàng vẫn gọn một trang
+const OFFICIAL_WIDE = { ...OFFICIAL_MARGIN, right: 15 };
+const TYPE_MARGIN = { bien_ban: OFFICIAL_MARGIN, phieu_xuat_kho: OFFICIAL_WIDE, hd_van_chuyen: OFFICIAL_WIDE, cn_xuat_xuong: OFFICIAL_MARGIN, doi_chieu_sl: OFFICIAL_MARGIN, doi_chieu_tt: OFFICIAL_MARGIN,
+  don_dat_hang: { top: 15, right: 18, bottom: 15, left: 20 }, de_nghi_tam_ung: { top: 20, right: 20, bottom: 15, left: 19 }, de_nghi_tt: { top: 20, right: 20, bottom: 15, left: 19 } };
+export const defaultMargin = (type) => ({ ...(TYPE_MARGIN[type] || DEFAULT_MARGIN) });
 export function defaultTemplate(type, ds) {
   const cfg = ds?.types?.[type] || {};
-  return { id: 'default', name: `Mẫu ${DOC_TYPES[type].label.toLowerCase()}`, html: withBaseSize(BUILDERS[type](ds), FIX_SIZES.body), paper: 'A4', orient: 'portrait', margin: { ...(TYPE_MARGIN[type] || DEFAULT_MARGIN) }, sep: cfg.sep || DOC_TYPES[type].sep, builtin: true };
+  return { id: 'default', name: `Mẫu ${DOC_TYPES[type].label.toLowerCase()}`, html: withBaseSize(BUILDERS[type](ds), FIX_SIZES.body), paper: 'A4', orient: 'portrait', margin: defaultMargin(type), sep: cfg.sep || DOC_TYPES[type].sep, builtin: true };
 }
 // Danh sách mẫu của một loại: mẫu riêng đã lưu, chưa có thì mẫu mặc định
 export function templatesFor(ds, type) {

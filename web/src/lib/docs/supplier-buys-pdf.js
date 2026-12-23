@@ -15,6 +15,7 @@ const tableLayout = {
   hLineWidth: () => 0.5, vLineWidth: () => 0.5, hLineColor: () => LINE, vLineColor: () => LINE,
   paddingLeft: () => 4, paddingRight: () => 4, paddingTop: () => 3, paddingBottom: () => 3,
 };
+const blankLayout = { ...tableLayout, paddingTop: () => 4, paddingBottom: () => 4 };
 // Thanh tiêu đề mỗi phần như trên trang (chữ trái, tổng phải)
 const bar = (title, value, color = ORANGE, newPage = false) => ({
   ...(newPage ? { pageBreak: 'before' } : {}),
@@ -33,9 +34,19 @@ const kpi = (label, value, sub, hero) => ({
 });
 const chargeNote = (r) => [`Hàng nhập ${money(r.buy)}`, r.ret ? `trả hàng −${money(r.ret)}` : null, r.cost ? `chi phí khác +${money(r.cost)}` : null].filter(Boolean).join(' · ');
 
+// Cuối bảng cả năm: ô chi phí khác (điện, nước) và tổng nợ, để trống cho cửa hàng tự điền; chỉ "Tổng nợ 12 tháng" có sẵn số
+const yearBlanks = (yearEnd) => ({
+  unbreakable: true,
+  stack: [
+    bar('CHI PHÍ KHÁC', ''),
+    { table: { widths: [120, '*', 80, 20, '*'], body: ['1. Điện', '2. Nước'].map((t) => [{ text: t, bold: true }, '', { text: 'x 12 tháng', alignment: 'center' }, { text: '=', alignment: 'center' }, '']) }, layout: blankLayout },
+    { table: { widths: [240, '*'], body: [['1. Tổng nợ 12 tháng', num(money(yearEnd))], ['2. Chi phí khác', ''], [{ text: '3. Tổng nợ', bold: true, fontSize: 11, fillColor: '#f6d7b8' }, { text: '', fillColor: '#f6d7b8' }]] }, layout: blankLayout, margin: [0, 8, 0, 0] },
+  ],
+});
+
 // hideStatus: bỏ cột Tình trạng TT, Tiền về đâu ở bảng nhập hàng (chỉ để người dùng sổ theo dõi).
 // month = 0: cả năm. rows: dòng nhập hàng tháng đang xem (đã có first).
-function buildContent({ supName, year, month, today, debt, rows, grpTotal, stText, fundsText, byMonth, payRows, returns, costs, hideStatus = false }) {
+function buildContent({ supName, year, month, today, debt, rows, grpTotal, stText, fundsText, payRows, returns, costs, hideStatus = false }) {
   const content = [];
   const tag = month ? `tháng ${month}/${year}` : `năm ${year}`;
   content.push({ text: `${supName.toUpperCase()} — CÔNG NỢ ${tag.toUpperCase()}`, fontSize: 15, bold: true, color: TEAL });
@@ -80,20 +91,14 @@ function buildContent({ supName, year, month, today, debt, rows, grpTotal, stTex
         body, cut([{ text: `Tổng tháng ${month}`, colSpan: 6 }, '', '', '', '', '', num(money(lineTotal)), num(money(lineTotal)), '', '']))
       : { text: `Không nhập hàng trong tháng ${month}/${year}`, italics: true, color: '#777777', margin: [0, 6, 0, 0] });
   } else {
-    // Bảng công nợ 12 tháng
-    const hasRet = dr.some((x) => x.ret); const hasCost = dr.some((x) => x.cost);
-    content.push(bar(`CÔNG NỢ 12 THÁNG NĂM ${year}`, money(total), TEAL));
-    const cols = [
-      { h: 'Tháng', w: '*', v: (x) => ({ text: `Tháng ${x.month}`, bold: true }), f: `Cả năm ${year}` },
-      { h: 'Lần nhập', w: 50, v: (x) => num(x.receipts ? qty(x.receipts) : '—'), f: num(qty(sum(byMonth, 'receipts'))) },
-      { h: 'Hàng nhập (gồm VC)', w: 90, v: (x) => num(x.buy ? money(x.buy) : '—'), f: num(money(sum(dr, 'buy'))) },
-      ...(hasRet ? [{ h: 'Trả hàng', w: 75, v: (x) => num(x.ret ? `−${money(x.ret)}` : '—'), f: num(`−${money(sum(dr, 'ret'))}`) }] : []),
-      ...(hasCost ? [{ h: 'Chi phí khác', w: 75, v: (x) => num(x.cost ? money(x.cost) : '—'), f: num(money(sum(dr, 'cost'))) }] : []),
-      { h: 'Đã trả trong tháng', w: 90, v: (x) => num(x.paid ? money(x.paid) : '—'), f: num(money(sum(dr, 'paid'))) },
-      { h: 'Còn nợ hàng tháng này', w: 100, v: (x) => num(x.charge > 0 ? (x.left ? money(x.left) : 'Đã trả đủ') : '—', { color: x.left ? '#c0392b' : undefined }), f: num(money(sum(dr, 'left'))) },
-      { h: 'Nợ cuối tháng', w: 90, v: (x) => num(money(x.end), { bold: true }), f: num(money(sum(dr, 'end'))) },
-    ];
-    content.push(grid(cols.map((c) => c.w), cols.map((c, i) => th(c.h, i ? 'right' : 'left')), dr.map((x) => cols.map((c) => c.v(x))), cols.map((c) => c.f)));
+    // Bảng công nợ 12 tháng: cùng các cột với hàng ô đối chiếu của từng tháng, dòng cuối cộng cả năm
+    const yearEnd = sum(dr, 'end');
+    content.push(bar(`CÔNG NỢ 12 THÁNG NĂM ${year}`, money(yearEnd), TEAL));
+    const cols = [['Hàng nhập', 'buy'], ['− Trả hàng', 'ret'], ['+ Chi phí khác', 'cost'], ['− Đã trả', 'paid'], ['= Nợ cuối tháng', 'end']];
+    content.push(grid([90, '*', '*', '*', '*', '*'], [th('Tháng'), ...cols.map(([h]) => th(h, 'right'))],
+      dr.map((x) => [{ text: `Tháng ${x.month}`, bold: true }, ...cols.map(([, k]) => num(k === 'end' || x[k] ? money(x[k]) : '—', { bold: k === 'end' }))]),
+      [`Cả năm ${year}`, ...cols.map(([, k]) => num(money(sum(dr, k))))]));
+    content.push(yearBlanks(yearEnd));
   }
 
   // Trả hàng và chi phí khác trong kỳ (chỉ in khi có), thanh màu cam; xuất cả năm thì mỗi mục (cả thanh toán) sang trang mới cho dễ nhìn

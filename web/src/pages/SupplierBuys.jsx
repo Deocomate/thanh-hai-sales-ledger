@@ -308,6 +308,16 @@ export function SupplierBuysPage() {
     { key: 'g_total', label: 'Tổng tiền', width: 14 }, { key: 'g_st', label: 'Tình trạng TT', width: 13 }, { key: 'g_funds', label: 'Tiền về đâu', width: 18 },
     { key: 'receipt_code', label: 'Phiếu nhập' }].filter((c) => !hideStatus || !['g_st', 'g_funds'].includes(c.key));
   const withTotal = (ls) => [...ls, { product_name: 'TỔNG CỘNG', amount: sum(ls) }];
+  // Trang tính công nợ cả năm (giống PDF cả năm): 12 tháng, dòng cộng, rồi các ô điện, nước, tổng nợ để trống cho cửa hàng tự điền
+  const debtSheet = () => {
+    const keys = ['buy', 'ret', 'cost', 'paid', 'end'];
+    return { name: `Công nợ ${year}`, rows: [...debt.rows.map((r) => ({ ...r, m: `Tháng ${r.month}` })),
+      { m: `Cả năm ${year}`, ...Object.fromEntries(keys.map((k) => [k, sum(debt.rows, k)])) }, ...(debt.rows[0].opening ? [{ m: `Nợ từ trước năm ${year}`, end: debt.rows[0].opening }] : []),
+      {}, { m: 'CHI PHÍ KHÁC' }, { m: '1. Điện', ret: 'x 12 tháng =' }, { m: '2. Nước', ret: 'x 12 tháng =' },
+      {}, { m: '1. Tổng nợ 12 tháng', buy: sum(debt.rows, 'end') }, { m: '2. Chi phí khác' }, { m: '3. TỔNG NỢ' }],
+    columns: [{ key: 'm', label: 'Tháng', width: 22 }, { key: 'buy', label: 'Hàng nhập', width: 16 }, { key: 'ret', label: '− Trả hàng', width: 16 }, { key: 'cost', label: '+ Chi phí khác', width: 16 },
+      { key: 'paid', label: '− Đã trả', width: 16 }, { key: 'end', label: '= Nợ cuối tháng', width: 18 }] };
+  };
   const doExport = () => exportXlsx(`nhap-hang-${supName}-${year}.xlsx`, [
     { name: `Tổng hợp ${year}`, rows: [...byMonth.map((m) => ({ m: `Tháng ${m.month}`, receipts: m.receipts, lines: m.lines.length, amount: m.amount })),
       { m: `Cả năm ${year}`, receipts: sum(byMonth, 'receipts'), lines: lines.length, amount: sum(lines) }],
@@ -315,9 +325,7 @@ export function SupplierBuysPage() {
     { name: 'Theo mặt hàng', rows: withTotal(products), columns: [{ key: 'product_name', label: 'Tên hàng', width: 50 }, { key: 'unit', label: 'ĐVT' }, { key: 'qty', label: 'Số lượng' }, { key: 'amount', label: 'Thành tiền', width: 16 }] },
     { name: 'Theo khách hàng', rows: withTotal(customers).map((c) => ({ ...c, customer_name: c.product_name === 'TỔNG CỘNG' ? 'TỔNG CỘNG' : c.customer_name || '(không theo đơn khách)' })),
       columns: [{ key: 'customer_name', label: 'Khách hàng', width: 30 }, { key: 'receipts', label: 'Số lần nhập' }, { key: 'amount', label: 'Thành tiền', width: 16 }] },
-    { name: `Công nợ ${year}`, rows: [{ m: `Nợ trước năm ${year}`, e: debt.rows[0].opening }, ...debt.rows.map((r) => ({ m: `Tháng ${r.month}`, buy: r.buy, ret: r.ret, cost: r.cost, charge: r.charge, paid: r.paid, left: r.left, e: r.end }))],
-      columns: [{ key: 'm', label: 'Tháng', width: 16 }, { key: 'buy', label: 'Hàng nhập (gồm VC)', width: 18 }, { key: 'ret', label: 'Trả hàng', width: 14 }, { key: 'cost', label: 'Chi phí khác', width: 14 }, { key: 'charge', label: 'Phát sinh', width: 16 },
-        { key: 'paid', label: 'Đã trả', width: 16 }, { key: 'left', label: 'Còn nợ hàng tháng này', width: 20 }, { key: 'e', label: 'Nợ cuối tháng', width: 16 }] },
+    debtSheet(),
     { name: 'Thanh toán', rows: pd?.pays || [], columns: [{ key: 'day', label: 'Ngày', type: 'date' }, { key: 'fund', label: 'Tài khoản', width: 18 }, { key: 'amount', label: 'Số tiền', width: 16 }, { key: 'paid', label: 'Thực trả', width: 16 }, { key: 'note', label: 'Ghi chú', width: 30 }] },
     ...byMonth.filter((m) => m.lines.length).map((m) => ({ name: `T${pad(m.month)}.${year}`, rows: [...m.lines.map(exRow), { product_name: 'TỔNG CỘNG', amount: sum(m.lines), g_total: sum(m.lines) }], columns: lineCols })),
   ]);
@@ -330,7 +338,7 @@ export function SupplierBuysPage() {
     const ls = m ? byMonth[m - 1].lines : lines;
     const totals = {};
     for (const l of ls) totals[l.receipt_id] = (totals[l.receipt_id] || 0) + l.amount;
-    return { supName, year, month: m, today, debt, byMonth, hideStatus, rows: firsts(ls, (l) => l.receipt_id), grpTotal: totals, payRows: allPays.filter(inP),
+    return { supName, year, month: m, today, debt, hideStatus, rows: firsts(ls, (l) => l.receipt_id), grpTotal: totals, payRows: allPays.filter(inP),
       returns: firsts((xq.data?.returns || []).filter(inP), (x) => x.return_id || x.id), costs: (xq.data?.costs || []).filter(inP),
       stText: (r) => PAY_ST[stOf(r)], fundsText: (r) => fundsOf(grp(r)).join(', ') };
   };
@@ -358,7 +366,7 @@ export function SupplierBuysPage() {
           <Select value={year} onChange={(v) => setYear(Number(v))} options={years} />
           {d && <Btn icon="dl" busy={pdfBusy === 'one'} disabled={!!pdfBusy || !pd || !xq.data || bdLoading} onClick={() => doPdf(false)}>Xuất PDF</Btn>}
           {d && <Btn icon="dl" busy={pdfBusy === 'all'} disabled={!!pdfBusy || !pd || !xq.data || bdLoading} onClick={() => doPdf(true)} title="Một tệp PDF gồm mọi tháng trong năm đang chọn, mỗi tháng sang trang mới">PDF tất cả các tháng</Btn>}
-          {d && <Btn icon="dl" onClick={doExport}>Xuất Excel</Btn>}
+          {d && <Btn icon="dl" disabled={!!d.supplier_id && (!pd || !xq.data || bdLoading)} onClick={doExport}>Xuất Excel</Btn>}
           {d && <Check checked={hideStatus} onChange={(v) => { setHideStatus(v); hideSet(v); }}>Ẩn tình trạng TT, tiền về đâu khi xuất</Check>}
         </div>
       </div>

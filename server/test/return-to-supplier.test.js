@@ -70,4 +70,15 @@ await buy(Y, 2, 10, 999);
 const p5 = await api.call('supplier_return_plan', { book_id: TH, date: D(0), lines: [{ delivery_line_id: (await dls(o5))[0].id, qty: 12 }] });
 C('Phiếu nhập cho chính đơn đó trước, rồi kho chung', p5.lines.map((l) => [l.qty, l.unit_cost]), [[10, 777], [2, 600]]);
 
+G('6. Lập sau khi sổ đang âm kho');
+await api.call('update_book_settings', { book_id: TH, settings: { allow_oversell: true } });
+const o6 = await sale(1, [{ product_id: P, qty: 10, unit_price: 1000 }]);
+const r6 = await api.call('sales_return', { book_id: TH, request_id: rid(), order_id: o6, date: D(0), lines: [{ delivery_line_id: (await dls(o6))[0].id, qty: 10 }] });
+await sale(0, [{ product_id: P, qty: (await prod(P)).on_hand + 30, unit_price: 1000 }]);
+await api.call('update_book_settings', { book_id: TH, settings: { allow_oversell: false } });
+await E('Sổ không cho âm kho thì chặn', () => api.call('sales_return_to_supplier', { book_id: TH, request_id: rid(), id: r6.id }), 'không đủ để trả');
+await api.call('update_book_settings', { book_id: TH, settings: { allow_oversell: true } });
+await api.call('sales_return_to_supplier', { book_id: TH, request_id: rid(), id: r6.id });
+C('Sổ cho âm kho thì lập được', (await prod(P)).on_hand, -40);
+
 finish('Khách trả hàng → trả nhà cung cấp');

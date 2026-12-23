@@ -1,7 +1,7 @@
 // Khách trả hàng thì trả luôn hàng đó cho nhà cung cấp đã nhập: tìm phiếu nhập của từng mặt hàng, lập phiếu trả hàng nhập (TN)
 // đúng giá nhập của phiếu đó. Phí trả hàng (%) khấu trừ của khách không áp vào phiếu trả nhà cung cấp.
 import { fail, one, all, today, asDate, num } from '../lib/context.js';
-import { requirePerm, can, once } from './access.js';
+import { requirePerm, can, once, bookSettings } from './access.js';
 import { doSupplierReturn, doCancelSupplierReturn } from './purchases.js';
 
 const EPS = 1e-6;
@@ -116,7 +116,8 @@ export function sales_return_to_supplier(p) {
     if (old.length) fail(`Lần trả này đã có phiếu trả nhà cung cấp ${old.map((x) => x.code).join(', ')}`);
     const { plan, slips } = planOfReturn(r);
     if (!plan.lines.length) fail('Không tìm thấy phiếu nhập nào của các mặt hàng này để trả nhà cung cấp');
-    const codes = commitPlan(plan, { salesReturnId: key, reason: returnReason(one(`select customer_id from sales_orders where id = ?`, r.order_id), slips.map((x) => x.code)) });
+    // Sổ cho bán âm kho: hàng khách trả vẫn trả NCC được dù tồn trên sổ đang âm (hàng thật đã về tay)
+    const codes = commitPlan(plan, { skipStock: bookSettings(r.book_id).allow_oversell === true, salesReturnId: key, reason: returnReason(one(`select customer_id from sales_orders where id = ?`, r.order_id), slips.map((x) => x.code)) });
     return { codes, missing: plan.missing.length };
   });
 }

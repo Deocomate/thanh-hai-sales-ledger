@@ -247,6 +247,8 @@ const ListCtx = React.createContext(false);
 function readPageSize() { try { return Number(localStorage.getItem('gomsu.page_size')) || 50; } catch (e) { return 50; } }
 // expand(row, close): như KiotViet, bấm một dòng là chi tiết xổ ra ngay dưới dòng đó, bấm lại thì thu vào.
 // Bảng tự nhớ dòng đang mở; trang muốn tự quản lý thì truyền expandKey + onRow.
+// Điện thoại: bảng trong trang danh sách xếp thành từng thẻ, mỗi ô kèm tên cột (label không phải chữ thì cột đặt cardLabel).
+const cardLabel = (c) => c.cardLabel ?? (typeof c.label === 'string' ? c.label : '');
 export function Table({ columns, rows, onRow, empty = 'Chưa có dữ liệu', rowKey = 'id', foot, dense, rowClass, expand, expandKey }) {
   const paged = React.useContext(ListCtx);
   const [openKey, setOpenKey] = useState(null);
@@ -265,7 +267,7 @@ export function Table({ columns, rows, onRow, empty = 'Chưa có dữ liệu', r
   const shown = paged && rows.length > size ? rows.slice(cur * size, cur * size + size) : rows;
   return (
     <div className="table-wrap">
-      <table className={`tbl${dense ? ' dense' : ''}`}>
+      <table className={`tbl${dense ? ' dense' : ''}${paged ? ' cards' : ''}`}>
         <thead><tr>{columns.map((c) => <th key={c.key} className={c.align === 'right' ? 'r' : c.align === 'center' ? 'c' : ''} style={c.width ? { width: c.width } : null}>{c.label}</th>)}</tr></thead>
         <tbody>
           {rows.length === 0 && <tr><td colSpan={columns.length} className="tbl-empty">{empty}</td></tr>}
@@ -274,14 +276,14 @@ export function Table({ columns, rows, onRow, empty = 'Chưa có dữ liệu', r
             return (
               <React.Fragment key={r[rowKey] ?? i}>
                 <tr onClick={rowClick ? () => rowClick(r) : undefined} className={`${rowClick ? 'clickable' : ''}${open ? ' open' : ''} ${rowClass ? rowClass(r) || '' : ''}`} aria-expanded={expand ? open : undefined}>
-                  {columns.map((c) => <td key={c.key} className={`${c.align === 'right' ? 'r num' : c.align === 'center' ? 'c' : ''} ${c.className || ''}`}>{c.render ? c.render(r, i) : r[c.key]}</td>)}
+                  {columns.map((c) => <td key={c.key} data-label={cardLabel(c)} className={`${c.align === 'right' ? 'r num' : c.align === 'center' ? 'c' : ''} ${c.className || ''}`}>{c.render ? c.render(r, i) : r[c.key]}</td>)}
                 </tr>
                 {open && <tr className="tbl-expand"><td colSpan={columns.length}>{ownExpand ? <InlineDetail>{expand(r, closeOpen)}</InlineDetail> : expand(r)}</td></tr>}
               </React.Fragment>
             );
           })}
         </tbody>
-        {foot && <tfoot><tr>{columns.map((c) => <td key={c.key} className={c.align === 'right' ? 'r num' : c.align === 'center' ? 'c' : ''}>{foot[c.key] ?? ''}</td>)}</tr></tfoot>}
+        {foot && <tfoot><tr>{columns.map((c) => <td key={c.key} data-label={cardLabel(c)} className={c.align === 'right' ? 'r num' : c.align === 'center' ? 'c' : ''}>{foot[c.key] ?? ''}</td>)}</tr></tfoot>}
       </table>
       {paged && rows.length > PAGE_SIZES[0] && (
         <div className="pager">

@@ -33,7 +33,7 @@ export function usePeriod(initial = '30d') {
 export function PeriodPicker({ value, onChange }) {
   return (
     <div className="period">
-      {PRESETS.map(([k, l]) => <button key={k} className={`chip${value.key === k ? ' on' : ''}`} onClick={() => onChange(k)}>{l}</button>)}
+      <div className="period-chips">{PRESETS.map(([k, l]) => <button key={k} className={`chip${value.key === k ? ' on' : ''}`} onClick={() => onChange(k)}>{l}</button>)}</div>
       <DateInput value={value.from} onChange={(v) => v && onChange('custom', v, value.to < v ? v : value.to)} aria-label="Từ ngày" />
       <span className="muted">–</span>
       <DateInput value={value.to} onChange={(v) => v && onChange('custom', value.from > v ? v : value.from, v)} aria-label="Đến ngày" />

@@ -1977,3 +1977,70 @@ select.sbuy-st, span.sbuy-st { width: auto; min-width: 0; padding: 2px 10px; fon
 .debt-sum .kpi.tone-good { --tone: var(--good); --tone-bg: var(--good-bg); }
 .debt-sum .kpi.tone-bad { --tone: var(--bad); --tone-bg: var(--bad-bg); }
 .debt-sum .kpi[class*="tone-"] .kpi-value, .debt-sum .kpi[class*="tone-"] .kpi-label { color: var(--tone); }
+
+/* ---------- Điện thoại: vừa màn hình, dễ bấm ---------- */
+@media (max-width: 860px) {
+  /* Chữ trong ô nhập 16px để điện thoại không tự phóng to trang khi bấm vào ô */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea, .inp { font-size: 16px; }
+  .btn, .inp { min-height: 42px; }
+  .icon-btn { min-width: 40px; min-height: 40px; }
+  .chip { padding: 8px 14px; font-size: 14px; }
+  /* Bộ chọn kỳ: các nút trên một hàng vuốt ngang, hai ô ngày nằm cạnh nhau ở hàng dưới */
+  .period { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: center; }
+  .period > .period-chips { grid-column: 1 / -1; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
+  .period > .period-chips::-webkit-scrollbar { display: none; }
+  .period-chips .chip { flex: none; white-space: nowrap; }
+  .period .dinp { width: 100%; }
+  .period .inp { min-height: 42px; }
+  .lp-bar { gap: 8px; }
+  .lp-actions { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+  .lp-actions > .btn { flex: 1 1 auto; }
+  .pager { justify-content: space-between; }
+  .pager .grow { display: none; }
+}
+@media (min-width: 861px) { .period-chips { display: contents; } }
+
+/* Danh sách dạng thẻ trên điện thoại: không phải vuốt ngang bảng nữa (chỉ áp cho chính bảng, không lan vào bảng con trong phần chi tiết) */
+@media (max-width: 640px) {
+  .table-wrap:has(> .tbl.cards) { overflow-x: visible; }
+  .tbl.cards, .tbl.cards > tbody, .tbl.cards > tfoot { display: block; width: 100%; }
+  .tbl.cards > thead { display: none; }
+  .tbl.cards > * > tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 14px; padding: 12px 14px; border-top: 1px solid var(--line); }
+  .tbl.cards > tbody > tr:first-child { border-top: 0; }
+  .tbl.cards > * > tr > td { display: block; padding: 0; border: 0; min-width: 0; max-width: none; width: auto; text-align: left; white-space: normal; overflow-wrap: break-word; background: none; box-shadow: none; }
+  .tbl.cards > * > tr > td::before { content: attr(data-label); display: block; font-size: 11.5px; line-height: 1.3; color: var(--muted); font-weight: 400; text-transform: none; letter-spacing: 0; text-decoration: none; }
+  .tbl.cards > * > tr > td[data-label=""]::before, .tbl.cards > * > tr > td:not([data-label])::before { display: none; }
+  .tbl.cards > * > tr > td:empty { display: none; }
+  .tbl.cards > * > tr > td.col-fill > *, .tbl.cards > * > tr > td.col-clip > * { white-space: normal; }
+  .tbl.cards > * > tr > td.col-product, .tbl.cards > * > tr > td .cell-main { min-width: 0; }
+  /* Ô đầu tiên (mã / tên) làm tiêu đề thẻ, chiếm cả hàng */
+  .tbl.cards > * > tr > td:first-child { grid-column: 1 / -1; font-size: 15px; font-weight: 600; box-shadow: none; }
+  .tbl.cards > * > tr > td:first-child::before { display: none; }
+  /* Ô đầu chỉ có ô tick: để ở góc trái, tiêu đề là ô kế tiếp */
+  .tbl.cards > tbody > tr:has(> td:first-child > input[type="checkbox"]:only-child) { position: relative; padding-left: 46px; }
+  .tbl.cards > tbody > tr > td:first-child:has(> input[type="checkbox"]:only-child) { position: absolute; left: 14px; top: 14px; }
+  .tbl.cards > tbody > tr:has(> td:first-child > input[type="checkbox"]:only-child) > td:nth-child(2) { grid-column: 1 / -1; font-size: 15px; font-weight: 600; }
+  .tbl.cards > tbody > tr:has(> td:first-child > input[type="checkbox"]:only-child) > td:nth-child(2)::before { display: none; }
+  .tbl.cards > * > tr > td.num { font-weight: 500; font-variant-numeric: tabular-nums; }
+  .tbl.cards > tbody > tr.row-late { box-shadow: inset 3px 0 0 var(--bad); }
+  .tbl.cards > tbody > tr.row-warn { box-shadow: inset 3px 0 0 var(--warn); }
+  .tbl.cards > tbody > tr.row-picked, .tbl.cards > tbody > tr.open { background: color-mix(in srgb, var(--accent-2) 55%, var(--surface)); }
+  .tbl.cards > tbody > tr.clickable:active { background: color-mix(in srgb, var(--accent-2) 70%, var(--surface)); }
+  /* Phần chi tiết xổ ra dưới thẻ giữ nguyên bố cục bình thường */
+  .tbl.cards > tbody > tr.tbl-expand { display: block; padding: 0 6px 8px; background: color-mix(in srgb, var(--accent-2) 30%, var(--surface)); }
+  .tbl.cards > tbody > tr.tbl-expand > td { font-size: inherit; font-weight: inherit; }
+  .tbl.cards > tbody > tr > td.tbl-empty { grid-column: 1 / -1; text-align: center; }
+  .tbl.cards > tfoot > tr { background: var(--surface-2); }
+}
+/* Đầu phần chi tiết trên điện thoại: tên nằm một hàng, mã/trạng thái xuống hàng dưới, nút đóng ở góc */
+@media (max-width: 640px) {
+  .kv-detail-head { flex-wrap: wrap; position: relative; padding: 12px 52px 4px 14px; row-gap: 4px; }
+  .kv-detail-head > .kv-detail-title { flex: 1 1 100%; }
+  .kv-detail-head > .grow { display: none; }
+  .kv-detail-head > .icon-btn:last-child { position: absolute; top: 6px; right: 6px; }
+}
+/* Màn tạo đơn / nhập hàng trên điện thoại: nút In / Thanh toán / Lưu luôn dính đáy màn hình, không phải cuộn xuống tìm */
+@media (max-width: 860px) {
+  .pos-right > .pos-actions { position: sticky; bottom: 0; z-index: 5; margin: 0 -16px calc(-16px - env(safe-area-inset-bottom, 0px)); padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -6px 16px rgba(0, 0, 0, .06); border-radius: 0 0 14px 14px; }
+  .pos-right > .pos-actions .pos-btn { min-height: 52px; }
+}

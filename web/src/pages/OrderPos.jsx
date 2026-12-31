@@ -112,6 +112,8 @@ export function OrderPos({ id, copy_id, copy_delivery_id, kind: kind0, customer_
   // Nhân viên đang đăng nhập (tài khoản gắn hồ sơ nhân viên, không phải chủ sổ): đơn mới tự ghi người bán là chính mình
   const myEmp = book?.role !== 'owner' && book?.employee_id ? (employees.data || []).find((e) => e.id === book.employee_id) : null;
   const selfSeller = !!myEmp;
+  // Tài khoản toàn quyền (tổng quản trị / quản lý sổ): đơn mới luôn mặc định người bán là "Chủ shop", không nhớ người bán của đơn trước
+  const fullAdmin = !!session?.user?.is_admin || book?.role === 'owner';
   const funds = useFunds(can('thu_tien'));
   const { run, busy } = useAction();
   const searchRef = useRef(null); const rootRef = useRef(null); const lastAdded = useRef(null);
@@ -129,7 +131,7 @@ export function OrderPos({ id, copy_id, copy_delivery_id, kind: kind0, customer_
   const [source, setSource] = useState(draft?.source || { kind: '', supplier_id: '', expected_date: '' });
   const [f, setF] = useState({
     kind: kind0 || 'ban_san', customer_id: cust0 || '', channel: (settings.channels || [])[0] || '', order_date: todayVN(), due_date: '',
-    staff: lsGet('gomsu.staff') || OWNER_SELLER, note: '', discount: 0, shipping_fee: 0, vat_rate: 0, transport: null, lines: [], price_book_id: '', price_level: '', pay_term: 'mac_dinh', pay_ratio: 70,
+    staff: (fullAdmin ? '' : lsGet('gomsu.staff')) || OWNER_SELLER, note: '', discount: 0, shipping_fee: 0, vat_rate: 0, transport: null, lines: [], price_book_id: '', price_level: '', pay_term: 'mac_dinh', pay_ratio: 70,
     pay: { amount: null, fund_id: '', method: 'Tiền mặt', fee: null },
     ...(draft?.f || {}),
   });
